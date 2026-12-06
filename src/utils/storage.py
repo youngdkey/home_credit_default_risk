@@ -68,6 +68,24 @@ def download_from_r2(r2_key: str, local_path: str | Path) -> None:
     client.download_file(bucket, r2_key, str(dest))
     print("Hoàn tất download!")
 
+def list_r2_objects(prefix: str = "") -> None:
+    """Liệt kê toàn bộ tệp đang lưu trên Cloudflare R2."""
+    client = get_r2_client()
+    bucket = os.getenv("R2_BUCKET_NAME", "home-credit-data")
+    resp = client.list_objects_v2(Bucket=bucket, Prefix=prefix)
+
+    contents = resp.get("Contents", [])
+    if not contents:
+        print(f"Bucket '{bucket}' trống (hoặc không có tệp khớp prefix '{prefix}').")
+        return
+
+    print(f"Danh sách tệp trên r2://{bucket}/{prefix}:")
+    total_mb = 0.0
+    for obj in contents:
+        size_mb = obj["Size"] / (1024 * 1024)
+        total_mb += size_mb
+        print(f"  - {obj['Key']:<45} | {size_mb:>8.2f} MB | {obj['LastModified']:%Y-%m-%d %H:%M}")
+    print(f"Tổng cộng: {len(contents)} tệp ({total_mb:.2f} MB)")
 
 def sync_raw_dir(direction: str) -> None:
     """Đồng bộ toàn bộ 8 tệp CSV giữa thư mục data/raw/ và prefix raw/ trên R2."""
@@ -106,6 +124,10 @@ def main() -> None:
     p_down.add_argument("r2_key", help="Đường dẫn tệp trên R2 (vd: gold/gold_train.parquet)")
     p_down.add_argument("local_path", help="Đường dẫn lưu về máy local")
 
+    # 5. list [--prefix ...]
+    p_list = subparsers.add_parser("list", help="Xem danh sách tệp trên R2")
+    p_list.add_argument("--prefix", default="", help="Lọc theo thư mục trên R2 (vd: raw/, gold/, models/)")
+    
     args = parser.parse_args()
 
     if args.command == "upload-raw":
@@ -116,7 +138,9 @@ def main() -> None:
         upload_to_r2(args.local_path, args.r2_key)
     elif args.command == "download":
         download_from_r2(args.r2_key, args.local_path)
-
+    elif args.command == "list":
+        list_r2_objects(args.prefix)
+        
 
 if __name__ == "__main__":
     # Ví dụ chạy từ bất kỳ thư mục nào trong repo:
