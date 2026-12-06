@@ -19,3 +19,4 @@ database/*.duckdb.wal
 models/*.joblib
 models/*.pkl
 .env
+.vscode
