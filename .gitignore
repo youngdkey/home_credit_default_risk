@@ -1,4 +1,7 @@
-﻿# Python & Environments
+﻿# Reference documents - local only
+references/
+
+# Python & Environments
 __pycache__/
 *.py[cod]
 .venv/
