@@ -11,12 +11,12 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(PROJECT_ROOT / ".env")
 
 def get_duckdb_path() -> Path:
-    """Lấy đường dẫn file DuckDB từ DUCKDB_PATH trong .env ( mặc định database/home_credit.duckdbb)"""
-    raw_path = Path(os.getenv("DUCKDB_PATH","database/home_credit.duckdb"))
+    """Lấy đường dẫn file DuckDB từ DUCKDB_PATH trong .env ( mặc định database/home_credit.duckdb)"""
+    raw_path = Path(os.getenv("DUCKDB_PATH") or "database/home_credit.duckdb")
     return raw_path if raw_path.is_absolute() else PROJECT_ROOT / raw_path
 
 @contextmanager 
-def get_duckdb_connection(read_only : bool = False) -> Iterator[duckdb.DuckDBPyConnection]:
+def get_duckdb_connection(read_only: bool = False) -> Iterator[duckdb.DuckDBPyConnection]:
     """Mở kết nối DuckDB và luôn đóng sau khối with để tránh kẹt file lock trên Window"""
     db_path = get_duckdb_path()
     if not read_only: 
