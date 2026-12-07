@@ -1,0 +1,35 @@
+# 1. Dinh danh du an
+name: 'dbt_home_credit'
+version: '1.0.0'
+config-version: 2
+profile: 'dbt_home_credit'
+
+# 2. Khai bao cac thu muc thanh phan (mac dinh theo chuan dbt)
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+# 3. Cau hinh mac dinh cho tung tang model trong models/
+models:
+  dbt_home_credit:
+    staging:
+      +materialized: view
+      +schema: staging
+
+    intermediate:
+      +materialized: table
+      +schema: intermediate
+
+    marts:
+      +materialized: table
+      +schema: gold
+
+flags:
+  send_anonymous_usage_stats: false

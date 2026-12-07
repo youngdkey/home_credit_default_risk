@@ -1,0 +1,90 @@
+# Bắt buộc khai báo version: 2 cho các file schema/sources trong dbt
+version: 2
+
+sources:
+  # Tên logic dùng để gọi trong SQL: {{ source('bronze', '<tên_bảng>') }}
+  - name: bronze
+    description: "8 bảng dữ liệu gốc Kaggle Home Credit được nạp từ CSV vào DuckDB qua src/ingestion/load_data.py"
+    # Tên schema thực tế trong DuckDB (khớp với CREATE SCHEMA bronze trong load_data.py)
+    schema: bronze
+
+    tables:
+      # === NHÓM PHASE 1 (CORE) ===
+      - name: application_train
+        description: "Bảng hồ sơ vay tập huấn luyện (307,511 dòng, grain: 1 dòng / SK_ID_CURR)"
+        columns:
+          - name: SK_ID_CURR
+            data_tests:
+              - unique
+              - not_null
+          - name: TARGET
+            data_tests:
+              - not_null
+
+      - name: application_test
+        description: "Bảng hồ sơ vay tập kiểm tra Kaggle (48,744 dòng, không có cột TARGET)"
+        columns:
+          - name: SK_ID_CURR
+            data_tests:
+              - unique
+              - not_null
+
+      - name: bureau
+        description: "Lịch sử các khoản vay tại tổ chức tín dụng khác (1,716,428 dòng, grain: SK_ID_BUREAU)"
+        columns:
+          - name: SK_ID_BUREAU
+            data_tests:
+              - unique
+              - not_null
+          - name: SK_ID_CURR
+            data_tests:
+              - not_null
+
+      - name: previous_application
+        description: "Các đơn xin vay trước đây tại Home Credit (1,670,214 dòng, grain: SK_ID_PREV)"
+        columns:
+          - name: SK_ID_PREV
+            data_tests:
+              - unique
+              - not_null
+          - name: SK_ID_CURR
+            data_tests:
+              - not_null
+
+      # === NHÓM PHASE 2 (LỊCH SỬ THEO THÁNG / KỲ THANH TOÁN - NHIỀU DÒNG / KHOẢN VAY) ===
+      - name: bureau_balance
+        description: "Trạng thái hàng tháng của các khoản vay trong bureau (27,299,925 dòng)"
+        columns:
+          - name: SK_ID_BUREAU
+            data_tests:
+              - not_null
+
+      - name: pos_cash_balance
+        description: "Số dư hàng tháng khoản vay POS và tiền mặt trước đây (10,001,358 dòng)"
+        columns:
+          - name: SK_ID_PREV
+            data_tests:
+              - not_null
+          - name: SK_ID_CURR
+            data_tests:
+              - not_null
+
+      - name: credit_card_balance
+        description: "Số dư thẻ tín dụng hàng tháng tại Home Credit (3,840,312 dòng)"
+        columns:
+          - name: SK_ID_PREV
+            data_tests:
+              - not_null
+          - name: SK_ID_CURR
+            data_tests:
+              - not_null
+
+      - name: installments_payments
+        description: "Lịch sử các kỳ trả góp trước đây (13,605,401 dòng)"
+        columns:
+          - name: SK_ID_PREV
+            data_tests:
+              - not_null
+          - name: SK_ID_CURR
+            data_tests:
+              - not_null

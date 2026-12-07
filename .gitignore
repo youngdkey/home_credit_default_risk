@@ -20,3 +20,10 @@ models/*.joblib
 models/*.pkl
 .env
 .vscode
+
+# dbt Build Artifacts & Logs
+dbt_home_credit/target/
+dbt_home_credit/dbt_packages/
+dbt_home_credit/logs/
+dbt_home_credit/.user.yml
+logs/
