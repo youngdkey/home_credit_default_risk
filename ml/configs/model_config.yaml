@@ -1,0 +1,191 @@
+#1 Thông tin dự án
+project:
+  name: Home_Credit_Default_Risk
+  task: binary_classification # Bài toán phân loại nhị phân
+  version: "1.0"
+  random_state: 42
+
+#2 Cấu hình dữ liệu
+
+data:
+  train_path: data/exports/gold_train.parquet
+  test_path: data/exports/gold_test.parquet
+
+  target_column: TARGET
+  id_column: SK_ID_CURR
+
+  expected_train_rows: 307511
+  expected_test_rows: 48744
+
+  positive_label: 1
+  negative_label: 0
+
+#3 Chia tập dữ liệu TRAIN và TEST
+split:
+  test_size: 0.2 # 20% dữ liệu dành cho việc đánh giá cuối cùng
+  shuffle: true  # xáo trộn dữ liệu trước khi chia
+  stratify: true  # bảo toàn tỷ lệ nhãn TARGET ( duy trì tỷ lệ nhãn giữa Train và Test )
+
+#4 KIỂM ĐỊNH CHÉO CROSS VALIDATION
+cross_validation:
+  method: StratifiedKFold     # Kiểm định chéo phân tầng
+  n_splits: 5                # Chia thành 5 phần
+  shuffle: true              # Xáo trộn trước khi chia Fold
+  save_oof_predictions: true # Lưu dự đoán Out-of-Fold
+
+#5 CẤU HÌNH TIỀN XỬ LÝ DỮ LIỆU
+preprocessing:
+    #5.1 Xử lý biến định lượng
+    numerical:
+        imputer: median # thay thế những giá trị thiếu bằng trung vị
+        scaler: robust  # biến đổi thang đo của các đặc trưng nhằm giúp các biến có phạm vi giá trị phù hợp, RobustScaler giúp giảm ảnh hưởng của ngoại lai lên việc xác định tâm và thang đo. Dùng scaling cho Logistic REgression.
+        add_indicator: true
+
+    #5.2 Xử lý biến phân loại
+    categorical:
+        imputer: constant # (sử dụng một giá trị cố định để điền vào ô dữ liệu bị thiếu)
+        fill_value: "__MISSING__"
+        encoder: onehot # dữ liệu được mã hoá thành các cột nhị phân
+        handle_unknown: ignore
+
+    #5.3 Xử lí biến nhị phân
+    binary:
+        imputer: most_frequent
+        scaler: null
+        encoder: null # Không mã hoá lại những cột mang giá trị 0-1
+
+    #5.4 Kiểm soát các cột có tỷ lệ thiếu cao
+    high_missing:
+        threshold: 0.5
+        action: report_only
+
+    #5.5 Xử lý giá trị ngoại lai
+    outliers:
+        method: none
+        lower_quantile: 0.01
+        upper_quantile: 0.99
+
+    #5.6 Bảo toàn thông tin nghiệp vụ
+    business_rules:
+        preserve_employed_anomaly_flag: true
+        preserve_car_ownership_flag: true
+        preserve_history_missing_flags: true
+
+#6 Xử lý mất cân bằng dữ liệu
+class_imbalance:
+  strategy: class_weight
+  compare_unweighted: true
+  use_smote: false
+
+#7 Cấu hình các mô hình MACHINE LEARNING
+models:
+    #7.1 Logistic Regression
+    logistic_regression:
+        enabled: true
+        use_scaler: true # Sử dụng RobustScaler để chuẩn hóa đặc trưng số
+
+        params:
+            C: 1.0 # Nghịch đảo cường độ Regularization
+            max_iter: 1000
+            solver: lbfgs
+    #7.2 Random Forest ( xây dựng nhiều cây quyết định dựa các mẫu dữ liệu và tập đặc trưng được lựa chọn ngẫu nhiên)
+    random_forest:
+        enabled: true
+        use_scaler: false
+
+        params:
+            n_estimators: 200 # số lương cây quyết định
+            max_depth: 15 # giới hạn độ sâu của mỗi cây
+            min_samples_leaf: 5 # Số lượng quan sát tối thiểu tại một nút lá
+            n_jobs: 2 # cho phép 2 luồng xử lí song song, hạn chế máy tính bị quá tải khi chạy Cross Validation
+    #7.3 LightGBM
+    lightgbm: # xây dựng cây quyết định, cây sau cải thiện dự đoán hiện tại
+        enabled: true
+        use_scaler: false
+
+        params:
+            n_estimators: 300 # Số vòng boosting dự kiến
+            learning_rate: 0.05 # điều chỉnh mức đóng góp của cây mới
+            num_leaves: 31 # số lượng lá tối đa trên mỗi cây
+            max_depth: -1 # không giới hạn độ sâu
+            n_jobs: 2
+            verbosity: -1 # Giảm các thông báo trong quá trình huấn luyện
+    #7.4 XGBoost ( Extreme Gradient Boosting)
+    xgboost: # sử dụng Gradient Boosting kết hợp với các cơ chế kiểm soát độ mức phức tạp của mô hình
+        enabled: true
+        use_scaler: false
+
+        params:
+            n_estimators: 300
+            learning_rate: 0.05
+            max_depth: 6
+            subsample: 0.8 # Mỗi vòng boosting sử dụng khoảng 80% số quan sát để xây dựng cây theo chiến lược lấy mẫu tương ứng
+            colsample_bytree: 0.8 #Mỗi cây được xây dựng từ khoảng 80% số đặc trưng có sẵn
+            eval_metric: auc # Khai báo ROC-AUC làm chỉ số đánh giá nội bộ của XGBoost
+            n_jobs: 2
+
+#8 CẤU HÌNH ĐÁNH GIÁ MÔ HÌNH
+evaluation:
+
+    # Chỉ số chính để lựa chọn mô hình
+    primary_metric: roc_auc
+
+    # Các chỉ số đánh giá bổ sung
+    secondary_metrics:
+        - average_precision
+        - precision
+        - recall
+        - f1
+
+    # Ma trận nhầm lẫn
+    confusion_matrix: true
+
+    # Ngưỡng phân loại tham chiếu ban đầu
+    default_threshold: 0.5
+
+    # Sử dụng xác suất OOF để lựa chọn ngưỡng
+    threshold_source: oof
+
+#9 CẤU HÌNH TỐI ƯU SIÊU THAM SỐ
+tuning:
+    enabled: true
+    method: optuna # Phương pháp tìm kiếm siêu tham số, Hỗ trợ tìm kiếm thích ứng dựa trên lịch sử thử nghiệm, hạn chế Cần thiết kế hàm mục tiêu và không gian tìm kiếm
+    n_trials: 25 # số lần chạy thử
+    tune_best_model_only: true
+    direction: maximize
+
+    search_space:
+
+        logistic_regression:
+            C: [0.01, 0.1, 1.0, 10.0, 100.0]
+
+        random_forest:
+            n_estimators: [100, 200, 300]
+            max_depth: [10, 15, 20, null]
+            min_samples_leaf: [1, 5, 10]
+
+        lightgbm:
+            n_estimators: [100, 300, 500]
+            learning_rate: [0.01, 0.05, 0.1]
+            num_leaves: [15, 31, 63]
+            max_depth: [-1, 6, 10]
+
+        xgboost:
+            n_estimators: [100, 300, 500]
+            learning_rate: [0.01, 0.05, 0.1]
+            max_depth: [3, 6, 9]
+            subsample: [0.7, 0.8, 1.0]
+
+#10 CẤU HÌNH LƯU KẾT QUẢ THỰC NGHIỆM
+output:
+    model_path: models/best_model.joblib
+
+    thresholds_path: ml/configs/thresholds.json
+
+    cv_results_path: data/exports/cv_results.csv
+
+    oof_predictions_path: data/exports/oof_predictions.parquet
+
+    metrics_path: data/exports/evaluation_metrics.json
+
+    feature_names_path: data/exports/feature_names.json
