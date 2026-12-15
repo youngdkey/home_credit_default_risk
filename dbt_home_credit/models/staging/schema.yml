@@ -1,0 +1,203 @@
+version: 2
+
+models:
+  - name: stg_application_train
+    description: "Hồ sơ vay tập huấn luyện đã chuẩn hóa kiểu, mã giả 365243 và cờ nhị phân (307,511 dòng, grain: SK_ID_CURR)"
+    columns:
+      - name: SK_ID_CURR
+        data_tests:
+          - unique
+          - not_null
+      - name: TARGET
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: IS_APP_EMPLOYED_ANOMALY
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: FLAG_OWN_CAR
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: FLAG_OWN_REALTY
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: EMERGENCYSTATE_MODE
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+
+  - name: stg_application_test
+    description: "Hồ sơ vay tập kiểm tra đã chuẩn hóa đồng bộ với stg_application_train (48,744 dòng, grain: SK_ID_CURR)"
+    columns:
+      - name: SK_ID_CURR
+        data_tests:
+          - unique
+          - not_null
+      - name: IS_APP_EMPLOYED_ANOMALY
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: FLAG_OWN_CAR
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: FLAG_OWN_REALTY
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: EMERGENCYSTATE_MODE
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+
+  - name: stg_bureau
+    description: "Lịch sử tín dụng tại tổ chức khác đã ép kiểu ngày và làm sạch chuỗi (1,716,428 dòng, grain: SK_ID_BUREAU)"
+    columns:
+      - name: SK_ID_BUREAU
+        data_tests:
+          - unique
+          - not_null
+      - name: SK_ID_CURR
+        data_tests:
+          - not_null
+      - name: CREDIT_ACTIVE
+        data_tests:
+          - not_null
+
+  - name: stg_previous_application
+    description: "Đơn xin vay trước đây tại Home Credit đã làm sạch mã 365243, -1, 'XNA' và số âm trả trước (1,670,214 dòng, grain: SK_ID_PREV)"
+    columns:
+      - name: SK_ID_PREV
+        data_tests:
+          - unique
+          - not_null
+      - name: SK_ID_CURR
+        data_tests:
+          - not_null
+      - name: FLAG_LAST_APPL_PER_CONTRACT
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: NFLAG_INSURED_ON_APPROVAL
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: IS_PREV_TERMINATION_OPEN
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: IS_PREV_LAST_DUE_PENDING
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: IS_PREV_FIRST_DRAWING_UNSET
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+
+  # === NHÓM PHASE 2 (LỊCH SỬ THEO THÁNG / KỲ THANH TOÁN) ===
+  - name: stg_bureau_balance
+    description: "Trạng thái hàng tháng của các khoản vay trong bureau, giữ nguyên mã 'X' (27,299,925 dòng, grain: SK_ID_BUREAU + MONTHS_BALANCE)"
+    columns:
+      - name: SK_ID_BUREAU
+        data_tests:
+          - not_null
+      - name: MONTHS_BALANCE
+        data_tests:
+          - not_null
+      - name: STATUS
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['C', 'X', '0', '1', '2', '3', '4', '5']
+
+  - name: stg_pos_cash_balance
+    description: "Số dư hàng tháng khoản vay POS và tiền mặt đã ép BIGINT số kỳ và đổi 'XNA' -> NULL (10,001,358 dòng, grain: SK_ID_PREV + MONTHS_BALANCE)"
+    columns:
+      - name: SK_ID_PREV
+        data_tests:
+          - not_null
+      - name: SK_ID_CURR
+        data_tests:
+          - not_null
+      - name: MONTHS_BALANCE
+        data_tests:
+          - not_null
+
+  - name: stg_credit_card_balance
+    description: "Số dư thẻ tín dụng hàng tháng đã ép BIGINT cột đếm và đồng bộ AMT_CREDIT_LIMIT_ACTUAL -> DOUBLE (3,840,312 dòng, grain: SK_ID_PREV + MONTHS_BALANCE)"
+    columns:
+      - name: SK_ID_PREV
+        data_tests:
+          - not_null
+      - name: SK_ID_CURR
+        data_tests:
+          - not_null
+      - name: MONTHS_BALANCE
+        data_tests:
+          - not_null
+      - name: NAME_CONTRACT_STATUS
+        data_tests:
+          - not_null
+
+  - name: stg_installments_payments
+    description: "Lịch sử các kỳ trả góp đã ép BIGINT ngày/phiên bản và giữ nguyên độ chính xác tiền (13,605,401 dòng, grain: bản ghi thanh toán)"
+    columns:
+      - name: SK_ID_PREV
+        data_tests:
+          - not_null
+      - name: SK_ID_CURR
+        data_tests:
+          - not_null
+      - name: NUM_INSTALMENT_NUMBER
+        data_tests:
+          - not_null
+      - name: NUM_INSTALMENT_VERSION
+        data_tests:
+          - not_null
+      - name: DAYS_INSTALMENT
+        data_tests:
+          - not_null
