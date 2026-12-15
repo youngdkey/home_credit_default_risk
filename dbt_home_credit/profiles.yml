@@ -1,0 +1,19 @@
+# Tên profile: Phải khớp với trường 'profile:' trong dbt_project.yml
+dbt_home_credit:
+  # Môi trường mặc định sẽ chạy khi không truyền cờ --target
+  target: dev
+
+  # Danh sách các môi trường
+  outputs:
+    dev:
+      # Loại database adapter
+      type: duckdb
+
+      # Đường dẫn tới file DuckDB (tính từ dbt_home_credit)
+      path: '../database/home_credit.duckdb'
+
+      # Schema gốc mặc định trong DuckDB
+      schema: main
+
+      # Số model độc lập tối đa dbt được phép chạy song song cùng lúc
+      threads: 4
