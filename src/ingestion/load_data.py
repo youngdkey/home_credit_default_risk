@@ -49,12 +49,12 @@ def load_bronze_tables() -> None:
             t_start = time.perf_counter()
             csv_path = raw_dir / csv_name
             con.execute(f"CREATE OR REPLACE TABLE bronze.{table_name} AS SELECT * FROM read_csv_auto(?)", [str(csv_path)])
-            row_count =con.execute(f"SELECT COUNT(*) FROM bronze.{table_name}").fetchone()[0]
+            row_count = con.execute(f"SELECT COUNT(*) FROM bronze.{table_name}").fetchall()[0][0]
             col_count = con.execute(
                 "SELECT COUNT(*) FROM information_schema.columns "
                 "WHERE table_schema = 'bronze' AND table_name = ?",
                 [table_name],
-            ).fetchone()[0]
+            ).fetchall()[0][0]
             assert row_count == expected_rows, (
                 f"bronze.{table_name}: mong đợi {expected_rows:,} dòng, thực tế {row_count:,}"
             )
