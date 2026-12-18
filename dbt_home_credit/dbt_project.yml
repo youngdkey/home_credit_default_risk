@@ -7,7 +7,7 @@ profile: 'dbt_home_credit'
 # 2. Khai bao cac thu muc thanh phan (mac dinh theo chuan dbt)
 model-paths: ["models"]
 analysis-paths: ["analyses"]
-test-paths: ["tests"]
+test-paths: ["../tests/Intermidiate"]
 seed-paths: ["seeds"]
 macro-paths: ["macros"]
 snapshot-paths: ["snapshots"]

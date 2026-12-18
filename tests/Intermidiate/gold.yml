@@ -1,0 +1,20 @@
+version: 2
+
+models:
+  - name: gold_train
+    description: "Toàn bộ hồ sơ Application train cùng nhãn gốc và lịch sử theo SK_ID_CURR."
+    columns:
+      - name: SK_ID_CURR
+        data_tests: [unique, not_null]
+      - name: TARGET
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+  - name: gold_test
+    description: "Toàn bộ hồ sơ Kaggle test với cùng cấu trúc dữ liệu ngoài TARGET."
+    columns:
+      - name: SK_ID_CURR
+        data_tests: [unique, not_null]

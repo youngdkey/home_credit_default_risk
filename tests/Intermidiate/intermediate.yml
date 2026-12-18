@@ -1,0 +1,33 @@
+version: 2
+
+models:
+  - name: int_bureau
+    columns:
+      - name: SK_ID_CURR
+        data_tests: [unique, not_null]
+  - name: int_previous
+    columns:
+      - name: SK_ID_CURR
+        data_tests: [unique, not_null]
+  - name: int_installment_periods
+    columns:
+      - name: schedule_consistent
+        data_tests: [not_null]
+      - name: SK_ID_CURR
+        data_tests: [not_null]
+  - name: int_credit_card
+    columns:
+      - name: SK_ID_CURR
+        data_tests: [unique, not_null]
+  - name: int_pos
+    columns:
+      - name: SK_ID_CURR
+        data_tests: [unique, not_null]
+  - name: int_installments
+    columns:
+      - name: SK_ID_CURR
+        data_tests: [unique, not_null]
+  - name: int_bureau_balance
+    columns:
+      - name: SK_ID_CURR
+        data_tests: [unique, not_null]
