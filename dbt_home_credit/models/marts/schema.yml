@@ -1,0 +1,20 @@
+version: 2
+
+models:
+  - name: gold_train
+    description: "307.511 hồ sơ train cùng nhãn gốc. Bản đầy đủ có 123 cột Staging và 66 đặc trưng bổ sung."
+    columns:
+      - name: SK_ID_CURR
+        data_tests: [unique, not_null]
+      - name: TARGET
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+  - name: gold_test
+    description: "48.744 hồ sơ Kaggle test. Cùng 188 cột với train sau khi bỏ TARGET ở bản đầy đủ."
+    columns:
+      - name: SK_ID_CURR
+        data_tests: [unique, not_null]

@@ -1,0 +1,80 @@
+version: 2
+
+models:
+  - name: int_bureau
+    description: "10 đặc trưng về khoản tín dụng trước hồ sơ. Chỉ tổng hợp tiền thuộc currency 1."
+    columns:
+      - name: SK_ID_CURR
+        data_tests: [unique, not_null]
+  - name: int_previous
+    description: "10 đặc trưng về đơn đã có quyết định trước hồ sơ, gồm cả đơn hủy."
+    columns:
+      - name: SK_ID_CURR
+        data_tests: [unique, not_null]
+  - name: int_installment_periods
+    description: "Mỗi dòng là một kỳ của một hợp đồng, phân biệt phiên bản lịch và ngày đến hạn."
+    columns:
+      - name: schedule_consistent
+        data_tests: [not_null]
+      - name: fully_paid_day
+        description: "Ngày đầu số tiền tích lũy đạt nghĩa vụ dương trước mốc hồ sơ. NULL nếu chưa xác định."
+      - name: SK_ID_CURR
+        data_tests: [not_null]
+  - name: int_credit_card
+    description: "8 đặc trưng về số dư, sử dụng hạn mức và trả nợ theo hợp đồng-tháng."
+    columns:
+      - name: SK_ID_CURR
+        data_tests: [unique, not_null]
+  - name: int_pos
+    description: "6 đặc trưng về hợp đồng POS, số tháng và mức trễ thanh toán."
+    columns:
+      - name: SK_ID_CURR
+        data_tests: [unique, not_null]
+  - name: int_installments
+    description: "10 đặc trưng về lịch trả góp, số tiền, ngày trả đủ và kỳ trả thiếu."
+    columns:
+      - name: SK_ID_CURR
+        data_tests: [unique, not_null]
+  - name: int_bureau_balance
+    description: "6 đặc trưng theo khoản-tháng. X không tham gia mẫu số của hai tỷ lệ trạng thái."
+    columns:
+      - name: SK_ID_CURR
+        data_tests: [unique, not_null]
+
+unit_tests:
+  - name: installment_first_settlement_before_cutoff
+    model: int_installment_periods
+    description: "Không tính trễ vì trả thêm sau hạn, không dùng khoản trả từ ngày 0 và không nhân nghĩa vụ."
+    given:
+      - input: ref('stg_installments_payments')
+        format: csv
+        rows: |
+          SK_ID_CURR,SK_ID_PREV,NUM_INSTALMENT_NUMBER,NUM_INSTALMENT_VERSION,DAYS_INSTALMENT,DAYS_ENTRY_PAYMENT,AMT_INSTALMENT,AMT_PAYMENT
+          1,10,1,1,-8,-9,100,40
+          1,10,1,1,-8,-8,100,60
+          1,10,1,1,-8,-7,100,10
+          1,10,2,1,-5,-6,100,40
+          1,10,2,1,-5,-2,100,60
+          1,10,3,1,-1,-1,100,40
+          1,10,3,1,-1,0,100,60
+          1,10,4,1,0,-1,100,50
+    expect:
+      rows:
+        - {NUM_INSTALMENT_NUMBER: 1, scheduled: 100, paid: 110, fully_paid_day: -8}
+        - {NUM_INSTALMENT_NUMBER: 2, scheduled: 100, paid: 100, fully_paid_day: -2}
+        - {NUM_INSTALMENT_NUMBER: 3, scheduled: 100, paid: 40, fully_paid_day: null}
+
+  - name: bureau_history_currency_and_cutoff
+    model: int_bureau
+    description: "Đếm khoản theo mọi loại tiền nhưng chỉ cộng currency 1 và loại cập nhật từ ngày 0."
+    given:
+      - input: ref('stg_bureau')
+        format: csv
+        rows: |
+          SK_ID_CURR,SK_ID_BUREAU,DAYS_CREDIT,DAYS_CREDIT_UPDATE,CREDIT_ACTIVE,CREDIT_CURRENCY,AMT_CREDIT_SUM,AMT_CREDIT_SUM_DEBT
+          1,11,-100,-10,Active,currency 1,100,20
+          1,12,-50,-5,Closed,currency 2,250,0
+          1,13,-20,0,Active,currency 1,150,80
+    expect:
+      rows:
+        - {SK_ID_CURR: 1, BUR_LOAN_COUNT: 2, BUR_ACTIVE_RATIO: 0.5, BUR_AMT_CREDIT_SUM: 100, BUR_AMT_DEBT_SUM: 20}
