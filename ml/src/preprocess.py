@@ -1,10 +1,4 @@
-"""Tiền xử lý Home Credit cho Gold Vòng 1 và Vòng 2.
-
-- train.py chia hồ sơ trước khi fit. ID và TARGET không đi vào mô hình.
-- Nghiệm thu bảng Gold theo tên cột, kiểm tra nghiêm ngặt cờ lịch sử lúc fit.
-- Học thống kê, danh mục và cờ thiếu riêng trên mỗi fold của Pipeline.
-- Khi dự đoán, dùng lại đúng các nhánh đã fit và cho phép lịch sử chưa đầy đủ.
-"""
+"""Kiểm tra dữ liệu Gold và xây dựng pipeline tiền xử lý cho từng fold."""
 from copy import deepcopy
 from functools import partial
 from numbers import Real
@@ -102,6 +96,11 @@ _GOLD_ADDED = HISTORY_COLS | DERIVED_NUMERIC_COLS | HISTORY_FLAG_COLS
 _APPLICATION = _GOLD_FEATURES - _GOLD_ADDED
 _V1_ADDED = _CORE_HISTORY | DERIVED_NUMERIC_COLS
 _GOLD_V1 = _APPLICATION | _V1_ADDED
+_GOLD_VERSIONS = {"v1": _GOLD_V1, "v2": _GOLD_FEATURES}
+_COUNTS = {
+    c for c in _NUMERIC if c.endswith(("_COUNT", "_CNT_SOCIAL_CIRCLE"))
+    or c.startswith(("CNT_", "AMT_REQ_CREDIT_BUREAU_"))
+} | {"BUR_PROLONG_SUM", "INS_PERIODS_WITH_PAYMENT"}
 
 # Chỉ bỏ cờ thiếu nếu cột đại diện có mặt và cùng trạng thái thiếu trên fold fit.
 COVERED_MISSING_BY = {
@@ -245,11 +244,16 @@ def _enabled(config, option):
 
 
 def _looks_like_gold(features):
-    # Cả hai vòng đều có 20 cột bổ sung này, kể cả khi mất cột Application.
-    return _APPLICATION <= features or _V1_ADDED <= features
+    """Nhận diện bảng Gold theo các nhóm cột chung của hai vòng."""
+    return (_APPLICATION <= features or _V1_ADDED <= features
+            or bool(features & _APPLICATION) and (
+                _CORE_HISTORY <= features or DERIVED_NUMERIC_COLS <= features))
 
 
 def _check_names(frame, config, full_gold):
+    """Kiểm tra tên cột và danh sách đặc trưng theo phiên bản Gold yêu cầu."""
+    if full_gold is not None and not isinstance(full_gold, bool) and full_gold not in _GOLD_VERSIONS:
+        raise ValueError("full_gold cần là None, True, False, 'v1' hoặc 'v2'.")
     data = config["data"]
     if not isinstance(frame, pd.DataFrame):
         raise TypeError("Dữ liệu đầu vào phải là pandas.DataFrame.")
@@ -272,7 +276,7 @@ def _check_names(frame, config, full_gold):
         banned = [c for c in frame if c.upper() in forbidden]
         if banned:
             raise ValueError(f"Gold còn khóa phụ bị cấm: {banned}")
-    if not _enabled(config, "check_column_names"):
+    if not full_gold and not _enabled(config, "check_column_names"):
         return
     if any(not c or c != c.strip() for c in frame):
         raise ValueError("Tên cột rỗng hoặc dư khoảng trắng.")
@@ -280,12 +284,13 @@ def _check_names(frame, config, full_gold):
     if extra:
         raise ValueError(f"Cột ngoài schema Gold: {sorted(extra)}")
 
-    # Khi nghiệm thu, chỉ so tên cột. Không suy ra phiên bản từ index hay số cột.
     core = features & _GOLD_FEATURES
     if full_gold is None:
         full_gold = _looks_like_gold(core)
     if full_gold:
-        expected = _GOLD_V1 if core <= _GOLD_V1 else _GOLD_FEATURES
+        expected = _GOLD_VERSIONS.get(full_gold, _GOLD_V1 if core <= _GOLD_V1 else _GOLD_FEATURES)
+        if core - expected:
+            raise ValueError(f"Cột ngoài phiên bản Gold {full_gold}: {sorted(core - expected)}")
         if expected - core:
             raise ValueError(f"Thiếu cột Gold: {sorted(expected - core)}")
 
@@ -331,8 +336,31 @@ def _group(s, flags):
     return "categorical"
 
 
+def _validate_counts(df, *, inference):
+    """Kiểm tra số đếm nguyên, không âm và số bản ghi nguồn dương khi có lịch sử."""
+    for col in _COUNTS.intersection(df.columns):
+        values = pd.to_numeric(df[col], errors="raise").to_numpy(dtype=float, na_value=np.nan)
+        minimum = 1 if not inference and col in HISTORY_COUNTS.values() else 0
+        observed = values[~np.isnan(values)]
+        if (observed < minimum).any() or (observed != np.floor(observed)).any():
+            raise ValueError(f"{col} phải là số nguyên từ {minimum} trở lên hoặc NULL.")
+
+
+def _validate_employment(df):
+    """Đối chiếu ngày làm việc với cờ mã giả do Staging tạo."""
+    if "DAYS_EMPLOYED" not in df:
+        return
+    days = df["DAYS_EMPLOYED"]
+    if days.eq(365243).any():
+        raise ValueError("Staging phải đổi DAYS_EMPLOYED = 365243 thành NULL và giữ cờ.")
+    if "IS_APP_EMPLOYED_ANOMALY" in df:
+        flag = df["IS_APP_EMPLOYED_ANOMALY"]
+        if (flag.eq(1) & days.notna()).any():
+            raise ValueError("IS_APP_EMPLOYED_ANOMALY = 1 yêu cầu DAYS_EMPLOYED là NULL.")
+
+
 def _validate_history(df, *, inference=False):
-    """Gold đòi cờ khớp số khoản. Lúc dự đoán chấp nhận thông tin thiếu và cặp 0/0."""
+    """Đối chiếu các cờ lịch sử với số bản ghi của từng nguồn."""
     for flag, count in HISTORY_COUNTS.items():
         if flag not in df:
             continue
@@ -344,11 +372,25 @@ def _validate_history(df, *, inference=False):
         # Không dùng errors='coerce': giá trị sai không được biến thành khoản vay thiếu.
         n = pd.to_numeric(df[count], errors="raise").to_numpy(dtype=float, na_value=np.nan)
         if inference:
-            bad = (n < 0) | ((f == 0) & (n > 0)) | ((f == 1) & (n == 0))
+            bad = ((f == 0) & (n > 0)) | ((f == 1) & (n == 0))
         else:
-            bad = (n <= 0) | ((f == 1) != ~np.isnan(n))
+            bad = (f == 1) != ~np.isnan(n)
         if bad.any():
             raise ValueError(f"{flag} và {count} không nhất quán ở {int(bad.sum())} dòng.")
+
+
+def _infer_history_flags(df):
+    """Suy ra cờ lịch sử còn trống từ số đếm quan sát được khi dự đoán."""
+    updates = {}
+    for flag, count in HISTORY_COUNTS.items():
+        if flag not in df or count not in df:
+            continue
+        missing = df[flag].isna() & df[count].notna()
+        if missing.any():
+            values = pd.to_numeric(df[flag], errors="raise").astype(float)
+            values.loc[missing] = df.loc[missing, count].gt(0).astype(float)
+            updates[flag] = values
+    return df.assign(**updates) if updates else df
 
 
 def _inspect(df, config, *, full_gold=False, inference=False):
@@ -368,17 +410,39 @@ def _inspect(df, config, *, full_gold=False, inference=False):
             checks[kind](s)
         groups[kind].append(col)
     if check_types:
+        _validate_counts(df, inference=inference)
+        _validate_employment(df)
         _validate_history(df, inference=inference)
     return groups
 
 
 def validate_input_schema(df, config, *, full_gold=None):
-    """full_gold=True kiểm tra đủ một vòng, False cho tập con, None nhận diện khối Gold."""
+    """Kiểm tra đặc trưng theo 'v1', 'v2', True (đủ một vòng), False (tập con) hoặc None (tự nhận diện)."""
     _inspect(df, config, full_gold=full_gold)
 
 
+def _validate_handoff(train, test, data, *, check_rows):
+    """Kiểm tra mã hồ sơ, nhãn và kích thước của hai bảng bàn giao."""
+    key, target = data["id_column"], data["target_column"]
+    if key not in train or key not in test or target not in train:
+        raise ValueError(f"Cặp Gold cần {key} ở cả hai tập và {target} ở Train.")
+    for frame in (train, test):
+        if frame[key].isna().any() or not frame[key].is_unique:
+            raise ValueError(f"{key} bị thiếu hoặc trùng.")
+    if train[key].isin(test[key]).any():
+        raise ValueError(f"Train và Test có {key} giao nhau.")
+    labels = [data.get("negative_label", 0), data.get("positive_label", 1)]
+    if train[target].isna().any() or not train[target].isin(labels).all():
+        raise ValueError(f"{target} chỉ nhận {labels} và không được thiếu.")
+    if check_rows:
+        for name, frame in (("train", train), ("test", test)):
+            expected = data.get(f"expected_{name}_rows")
+            if expected is not None and len(frame) != expected:
+                raise ValueError(f"Gold {name} cần {expected} dòng, nhận {len(frame)}.")
+
+
 def validate_train_test_alignment(train_df, test_df, config, *, full_gold=None):
-    """So sánh bảng bàn giao trước khi học. Không dùng Test để tính thống kê."""
+    """Đối chiếu hai bảng Gold. True, 'v1' hoặc 'v2' kiểm tra cả số dòng bàn giao."""
     train_groups = _inspect(train_df, config, full_gold=full_gold)
     test_groups = _inspect(test_df, config, full_gold=full_gold)
     if not _enabled(config, "check_train_test_alignment"):
@@ -393,14 +457,8 @@ def validate_train_test_alignment(train_df, test_df, config, *, full_gold=None):
         raise ValueError("Thứ tự cột đặc trưng giữa Train và Test không đồng nhất.")
     if train_groups != test_groups:
         raise ValueError("Nhóm kiểu dữ liệu giữa Train và Test không đồng nhất.")
-    if _looks_like_gold(set(left)) and (key in train_df or key in test_df or target in train_df):
-        if key not in train_df or key not in test_df or target not in train_df:
-            raise ValueError(f"Cặp Gold cần {key} ở cả hai tập và {target} ở Train.")
-        for frame in (train_df, test_df):
-            if frame[key].isna().any() or not frame[key].is_unique:
-                raise ValueError(f"{key} bị thiếu hoặc trùng.")
-        if train_df[key].isin(test_df[key]).any():
-            raise ValueError(f"Train và Test có {key} giao nhau.")
+    if full_gold or (full_gold is None and _looks_like_gold(set(left))):
+        _validate_handoff(train_df, test_df, config["data"], check_rows=bool(full_gold))
 
 
 def group_features(df, config):
@@ -512,6 +570,8 @@ def _indicator_plan(numbers, flags, prep):
         # Tỷ lệ dẫn xuất cũng mang trạng thái thiếu của dư nợ Bureau.
         plain.update(HISTORY_COLS | {"GOLD_BUR_DEBT_INCOME_RATIO"})
     pairs = {}
+    if num["add_indicator"] and "DAYS_EMPLOYED" in plain and "DAYS_EMPLOYED" in numbers:
+        pairs["DAYS_EMPLOYED"] = "IS_APP_EMPLOYED_ANOMALY"
     if num["add_indicator"] and num.get("deduplicate_indicators", False):
         active = set(numbers) | set(flags)
         for col in numbers:
@@ -560,6 +620,7 @@ class _GoldColumnTransformer(ColumnTransformer):
     def transform(self, X, **params):
         if self.schema_config is not None:
             _inspect(X, self.schema_config, inference=True)
+            X = _infer_history_flags(X)
         return super().transform(X, **params)
 
 

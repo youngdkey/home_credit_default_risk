@@ -1,5 +1,4 @@
 """Kiểm thử ngoại tuyến cho Gold Vòng 1, Vòng 2 và dữ liệu dự đoán."""
-"""Lệnh terminal để chạy: .\.venv\Scripts\python.exe -m pytest tests -q """
 from decimal import Decimal
 from io import BytesIO
 
@@ -11,8 +10,8 @@ import yaml
 from sklearn.base import clone
 
 from ml.src.preprocess import (
-    DERIVED_NUMERIC_COLS, HISTORY_COLS, HISTORY_FLAG_COLS,
-    _GOLD_V1, _GoldColumnTransformer,
+    DERIVED_NUMERIC_COLS, HISTORY_COLS, HISTORY_COUNTS, HISTORY_FLAG_COLS,
+    _GOLD_FEATURES, _GOLD_V1, _GoldColumnTransformer,
     build_preprocessor, group_features, high_missing_report, load_config,
     validate_input_schema, validate_train_test_alignment,
 )
@@ -204,7 +203,8 @@ def test_vong2_all_null_history_and_dedup_indicators(cfg):
     # Cả 50 cột lịch sử + 10 tỷ số khi toàn None (dtype object) vẫn thuộc numerical.
     all_num = sorted(HISTORY_COLS | DERIVED_NUMERIC_COLS)
     flags = sorted(HISTORY_FLAG_COLS)
-    data = {col: [None, None, 1.5] for col in all_num}
+    data = {col: [None, None, 1] for col in all_num}
+    data["BUR_AMT_DEBT_SUM"] = [None, None, 1.5]
     data.update({flag: [0, 0, 1] for flag in flags})
     data.update({
         "APARTMENTS_AVG": [0.1, None, 0.2],
@@ -268,20 +268,107 @@ def test_schema_validation_and_train_test_alignment(gold, cfg):
         validate_train_test_alignment(gold, test_ok[test_ok.columns[::-1]], cfg)
 
 
-def test_gold_v1_missing_application_column(cfg):
+@pytest.mark.parametrize("missing", [["EXT_SOURCE_1"], ["EXT_SOURCE_1", "PREV_REFUSED_RATIO"]])
+def test_gold_v1_missing_application_column(cfg, missing):
     assert len(_GOLD_V1) == 141
     x = pd.DataFrame(index=[0], columns=sorted(_GOLD_V1))
     train, test = x.assign(SK_ID_CURR=1, TARGET=0), x.assign(SK_ID_CURR=2)
     validate_train_test_alignment(train, test, cfg)
-    train, test = [df.drop(columns="EXT_SOURCE_1") for df in (train, test)]
+    train, test = [df.drop(columns=missing) for df in (train, test)]
     with pytest.raises(ValueError, match="EXT_SOURCE_1"):
         validate_input_schema(train, cfg)
     with pytest.raises(ValueError, match="EXT_SOURCE_1"):
         validate_train_test_alignment(train, test, cfg)
+    validate_train_test_alignment(train, test, cfg, full_gold=False)
     # Dù tắt kiểm tra tên, hai tập bàn giao vẫn phải có mã rời nhau.
     cfg["data"]["schema_validation"]["check_column_names"] = False
     with pytest.raises(ValueError, match="giao nhau"):
         validate_train_test_alignment(train, test.assign(SK_ID_CURR=1), cfg)
+
+
+@pytest.fixture
+def gold_pair(cfg):
+    """Tạo hai bảng Gold V2 thu nhỏ với mã hồ sơ rời nhau."""
+    cfg["data"].update(expected_train_rows=2, expected_test_rows=1)
+    x = pd.DataFrame(index=[0, 1], columns=sorted(_GOLD_FEATURES))
+    x[list(HISTORY_FLAG_COLS)] = 0
+    return x.assign(SK_ID_CURR=[1, 2], TARGET=[0, 1]), x.iloc[:1].assign(SK_ID_CURR=3)
+
+
+def test_explicit_gold_version(gold_pair, cfg):
+    train, test = gold_pair
+    validate_train_test_alignment(train, test, cfg, full_gold="v2")
+    with pytest.raises(ValueError, match="v1"):
+        validate_input_schema(train, cfg, full_gold="v1")
+    extra = list(_GOLD_FEATURES - _GOLD_V1)
+    v1_train, v1_test = train.drop(columns=extra), test.drop(columns=extra)
+    validate_train_test_alignment(v1_train, v1_test, cfg, full_gold="v1")
+    with pytest.raises(ValueError, match="Thiếu cột Gold"):
+        validate_train_test_alignment(v1_train, v1_test, cfg, full_gold="v2")
+
+
+@pytest.mark.parametrize("target", [None, -1, 2, "1"])
+def test_reject_invalid_target(gold_pair, cfg, target):
+    train, test = gold_pair
+    with pytest.raises(ValueError, match="TARGET"):
+        validate_train_test_alignment(train.assign(TARGET=target), test, cfg, full_gold=True)
+
+
+def test_gold_handoff_requires_ids_and_target(gold_pair, cfg):
+    train, test = gold_pair
+    with pytest.raises(ValueError, match="SK_ID_CURR"):
+        validate_train_test_alignment(train.drop(columns=["SK_ID_CURR", "TARGET"]),
+                                      test.drop(columns="SK_ID_CURR"), cfg, full_gold=True)
+    with pytest.raises(ValueError, match="TARGET"):
+        validate_train_test_alignment(train.drop(columns="TARGET"), test, cfg, full_gold=True)
+    with pytest.raises(ValueError, match="TARGET"):
+        validate_train_test_alignment(train, test.assign(TARGET=0), cfg, full_gold=True)
+    for key in (None, 1):
+        with pytest.raises(ValueError, match="SK_ID_CURR"):
+            validate_train_test_alignment(train.assign(SK_ID_CURR=key), test, cfg, full_gold=True)
+
+
+@pytest.mark.parametrize("name", ["train", "test"])
+def test_handoff_row_count(gold_pair, cfg, name):
+    cfg["data"][f"expected_{name}_rows"] += 1
+    with pytest.raises(ValueError, match=f"Gold {name}"):
+        validate_train_test_alignment(*gold_pair, cfg, full_gold="v2")
+
+
+@pytest.mark.parametrize("column", ["CNT_CHILDREN", "BUR_OVERDUE_LOAN_COUNT",
+                                    "INS_PERIODS_WITH_PAYMENT", "AMT_REQ_CREDIT_BUREAU_YEAR"])
+def test_independent_counts(cfg, column):
+    validate_input_schema(pd.DataFrame({column: [0, 2.0, None]}), cfg)
+    for value in (-1, 1.5):
+        with pytest.raises(ValueError, match=column):
+            validate_input_schema(pd.DataFrame({column: [value]}), cfg)
+
+
+@pytest.mark.parametrize("flag,count", HISTORY_COUNTS.items())
+def test_history_counts_and_inference(cfg, flag, count):
+    train = pd.DataFrame({flag: [0, 0, 1], count: [None, None, 2]})
+    processor = build_preprocessor(train, cfg, "xgboost").fit(train)
+    for value in (0, -1, 1.5):
+        with pytest.raises(ValueError, match=count):
+            clone(processor).fit(train.assign(**{count: [None, None, value]}))
+    for f, n in ((0, 4), (1, 0), (None, -1), (None, 1.5)):
+        with pytest.raises(ValueError, match=count):
+            processor.transform(pd.DataFrame({flag: [f], count: [n]}))
+    rows = pd.DataFrame({flag: [None, None, 1, None], count: [4, 0, None, None]})
+    original = rows.copy()
+    index = list(processor.get_feature_names_out()).index(f"binary__{flag}")
+    np.testing.assert_array_equal(processor.transform(rows)[:, index], [1, 0, 1, 0])
+    pd.testing.assert_frame_equal(rows, original)
+
+
+def test_employment_anomaly_and_original_missing(cfg):
+    frame = pd.DataFrame({"DAYS_EMPLOYED": [-100, None, None], "IS_APP_EMPLOYED_ANOMALY": [0, 1, 0]})
+    with pytest.raises(ValueError, match="IS_APP_EMPLOYED_ANOMALY"):
+        validate_input_schema(frame.assign(IS_APP_EMPLOYED_ANOMALY=1), cfg)
+    with pytest.warns(UserWarning, match="DAYS_EMPLOYED"):
+        processor = build_preprocessor(frame, cfg).fit(frame)
+    index = list(processor.get_feature_names_out()).index("recovered__missingindicator_DAYS_EMPLOYED")
+    np.testing.assert_array_equal(processor.transform(frame)[:, index], [0, 1, 1])
 
 
 @pytest.mark.parametrize("dedup", [False, True])
