@@ -1,4 +1,9 @@
-"""Kiểm thử ngoại tuyến cho Gold Vòng 1, Vòng 2 và dữ liệu dự đoán."""
+"""Kiểm thử ngoại tuyến cho Gold Vòng 1, Vòng 2 và dữ liệu dự đoán.
+
+- Kiểm tra khóa duy nhất, nhãn hợp lệ và sự tách biệt giữa các tập.
+- Dùng dữ liệu giả để kiểm tra thống kê học lúc fit và cấu trúc đầu ra.
+- Đưa ô thiếu và danh mục mới vào lúc dự đoán để phát hiện lỗi mã hóa.
+"""
 from decimal import Decimal
 from io import BytesIO
 
@@ -13,7 +18,7 @@ from ml.src.preprocess import (
     DERIVED_NUMERIC_COLS, HISTORY_COLS, HISTORY_COUNTS, HISTORY_FLAG_COLS,
     _GOLD_FEATURES, _GOLD_V1, _GoldColumnTransformer,
     build_preprocessor, group_features, high_missing_report, load_config,
-    validate_input_schema, validate_train_test_alignment,
+    split_data, validate_input_schema, validate_train_test_alignment,
 )
 
 
@@ -90,7 +95,7 @@ def test_train_then_predict(gold, cfg, model):
     names = processor.get_feature_names_out().tolist()
     assert isinstance(x, np.ndarray) and x.shape == (4, len(set(names)))
     assert not any("TARGET" in n or "SK_ID_CURR" in n for n in names)
-    assert np.isfinite(x).all()
+    assert not np.isinf(x).any()
     pd.testing.assert_frame_equal(gold, original)
 
     # Dự đoán hai hồ sơ, không kèm ID/nhãn. Giá trị cực lớn không được đổi median train.
@@ -100,16 +105,27 @@ def test_train_then_predict(gold, cfg, model):
     valid["PREV_APPLICATION_COUNT"] = np.nan  # chỉ thiếu lúc dự đoán
     valid["FLAG_OWN_CAR"] = None
     z = processor.transform(valid[valid.columns[::-1]])
-    assert z.shape == (2, len(names)) and np.isfinite(z).all()
+    assert z.shape == (2, len(names)) and not np.isinf(z).any()
     assert names == processor.get_feature_names_out().tolist()
     result = pd.DataFrame(z, columns=names)
-    expected = 0 if cfg["models"][model]["use_scaler"] else 170000
-    assert result.loc[0, "numerical__values__AMT_INCOME_TOTAL"] == expected
-    assert result.loc[0, "numerical__missing__missingindicator_AMT_INCOME_TOTAL"] == 1
-    assert result.loc[0, "binary__FLAG_OWN_CAR"] == 1
-    assert result.filter(like="categorical__").iloc[0].sum() == 0
-    assert result.loc[1, "categorical__NAME_INCOME_TYPE___MISSING__"] == 1
-    assert not any("missingindicator_PREV_APPLICATION_COUNT" in n for n in names)
+
+    if cfg["models"][model].get("keep_missing", False):
+        # Nhánh Boosting: giữ nguyên NaN, mỗi biến gốc 1 cột, unseen category -> -1.
+        assert len(names) == 10
+        assert np.isnan(result.loc[0, "numerical__AMT_INCOME_TOTAL"])
+        assert np.isnan(result.loc[0, "binary__FLAG_OWN_CAR"])
+        assert result.loc[0, "categorical__NAME_INCOME_TYPE"] == -1.0
+        assert np.isnan(result.loc[1, "categorical__NAME_INCOME_TYPE"])
+        assert not any("missingindicator_" in n for n in names)
+    else:
+        assert np.isfinite(x).all() and np.isfinite(z).all()
+        expected = 0 if cfg["models"][model]["use_scaler"] else 170000
+        assert result.loc[0, "numerical__values__AMT_INCOME_TOTAL"] == expected
+        assert result.loc[0, "numerical__missing__missingindicator_AMT_INCOME_TOTAL"] == 1
+        assert result.loc[0, "binary__FLAG_OWN_CAR"] == 1
+        assert result.filter(like="categorical__").iloc[0].sum() == 0
+        assert result.loc[1, "categorical__NAME_INCOME_TYPE___MISSING__"] == 1
+        assert not any("missingindicator_PREV_APPLICATION_COUNT" in n for n in names)
 
     saved = BytesIO()
     joblib.dump(processor, saved)
@@ -218,7 +234,7 @@ def test_vong2_all_null_history_and_dedup_indicators(cfg):
     assert groups["categorical"] == []
     assert set(flags) == set(groups["binary"])
 
-    p = build_preprocessor(df, cfg, "lightgbm").fit(df)
+    p = build_preprocessor(df, cfg, "random_forest").fit(df)
     names = p.get_feature_names_out().tolist()
     # Cột đã được phủ bởi HAS_*_HISTORY hoặc _AVG không sinh cờ thiếu trùng lặp.
     assert not any(n.endswith("missingindicator_BUR_LOAN_COUNT") for n in names)
@@ -228,6 +244,10 @@ def test_vong2_all_null_history_and_dedup_indicators(cfg):
     assert any(n.endswith("missingindicator_INS_PAID_AMOUNT") for n in names)
     assert any(n.endswith("missingindicator_BUR_AMT_DEBT_SUM") for n in names)
     assert any(n.endswith("missingindicator_APARTMENTS_AVG") for n in names)
+
+    # Nhánh Boosting giữ nguyên NaN nên 1 cột đầu vào = đúng 1 cột đầu ra.
+    p_lgb = build_preprocessor(df, cfg, "lightgbm").fit(df)
+    assert len(p_lgb.get_feature_names_out()) == df.shape[1]
 
 
 def test_scaled_clip_only_affects_linear_branch(gold, cfg):
@@ -239,7 +259,7 @@ def test_scaled_clip_only_affects_linear_branch(gold, cfg):
     out_lr = pd.DataFrame(p_lr.transform(extreme), columns=p_lr.get_feature_names_out())
     out_lgb = pd.DataFrame(p_lgb.transform(extreme), columns=p_lgb.get_feature_names_out())
     assert out_lr.loc[0, "numerical__values__AMT_INCOME_TOTAL"] == 25.0
-    assert out_lgb.loc[0, "numerical__values__AMT_INCOME_TOTAL"] == 10**9
+    assert out_lgb.loc[0, "numerical__AMT_INCOME_TOTAL"] == 10**9
 
 
 def test_schema_validation_and_train_test_alignment(gold, cfg):
@@ -344,10 +364,11 @@ def test_independent_counts(cfg, column):
             validate_input_schema(pd.DataFrame({column: [value]}), cfg)
 
 
+@pytest.mark.parametrize("model", ["random_forest", "xgboost"])
 @pytest.mark.parametrize("flag,count", HISTORY_COUNTS.items())
-def test_history_counts_and_inference(cfg, flag, count):
+def test_history_counts_and_inference(cfg, model, flag, count):
     train = pd.DataFrame({flag: [0, 0, 1], count: [None, None, 2]})
-    processor = build_preprocessor(train, cfg, "xgboost").fit(train)
+    processor = build_preprocessor(train, cfg, model).fit(train)
     for value in (0, -1, 1.5):
         with pytest.raises(ValueError, match=count):
             clone(processor).fit(train.assign(**{count: [None, None, value]}))
@@ -357,7 +378,8 @@ def test_history_counts_and_inference(cfg, flag, count):
     rows = pd.DataFrame({flag: [None, None, 1, None], count: [4, 0, None, None]})
     original = rows.copy()
     index = list(processor.get_feature_names_out()).index(f"binary__{flag}")
-    np.testing.assert_array_equal(processor.transform(rows)[:, index], [1, 0, 1, 0])
+    last = np.nan if cfg["models"][model].get("keep_missing", False) else 0
+    np.testing.assert_allclose(processor.transform(rows)[:, index], [1, 0, 1, last], equal_nan=True)
     pd.testing.assert_frame_equal(rows, original)
 
 
@@ -409,3 +431,76 @@ def test_recovered_indicator_uses_fit_mask(cfg):
     j = list(p.get_feature_names_out()).index("recovered__missingindicator_APARTMENTS_MODE")
     np.testing.assert_array_equal(p.transform(x)[:, j], [0, 1, 0])
     np.testing.assert_array_equal(p.transform(x.fillna(0))[:, j], [0, 0, 0])
+
+
+def test_split_data_stratified_and_preserves_index(cfg):
+    df = pd.DataFrame({
+        "SK_ID_CURR": list(range(100, 120)),
+        "TARGET": [1] * 4 + [0] * 16,
+        "AMT_INCOME_TOTAL": [100000 + i * 1000 for i in range(20)],
+        "NAME_INCOME_TYPE": ["Working" if i % 2 == 0 else "Pensioner" for i in range(20)],
+    })
+    X_train, X_test, y_train, y_test = split_data(df, cfg)
+    assert len(X_train) == 16 and len(X_test) == 4
+    assert y_train.sum() == 3 and y_test.sum() == 1
+    assert set(X_train.columns) == {"AMT_INCOME_TOTAL", "NAME_INCOME_TYPE"}
+    assert X_train.index.name == "SK_ID_CURR" and X_test.index.name == "SK_ID_CURR"
+    assert set(X_train.index).isdisjoint(X_test.index)
+    assert X_train.index.equals(y_train.index) and X_test.index.equals(y_test.index)
+
+    for model in ("logistic_regression", "xgboost"):
+        pipe = build_preprocessor(X_train, cfg, model).fit(X_train)
+        assert pipe.transform(X_test).shape[0] == 4
+
+    with pytest.raises(ValueError, match="SK_ID_CURR"):
+        split_data(df.assign(SK_ID_CURR=1), cfg)
+    with pytest.raises(ValueError, match="TARGET"):
+        split_data(df.drop(columns="TARGET"), cfg)
+
+
+@pytest.mark.parametrize("model", ["lightgbm", "xgboost"])
+def test_ordinal_missing_first_seen_at_inference(cfg, model):
+    # Fold này có đầy đủ loại thu nhập nhưng thiếu toàn bộ loại hợp đồng.
+    train = pd.DataFrame({
+        "NAME_INCOME_TYPE": ["Working", "Pensioner"],
+        "NAME_CONTRACT_TYPE": [None, None],
+    })
+    processor = build_preprocessor(train, cfg, model).fit(train)
+    rows = pd.DataFrame({
+        "NAME_INCOME_TYPE": pd.Series([None, np.nan, pd.NA, "Unseen", "Working"], dtype=object),
+        "NAME_CONTRACT_TYPE": ["Cash loans", None, None, None, None],
+    })
+    # Giá trị thiếu giữ NaN, chỉ danh mục chưa học mới nhận -1.
+    expected = [
+        [np.nan, -1], [np.nan, np.nan], [np.nan, np.nan], [-1, np.nan], [1, np.nan],
+    ]
+    np.testing.assert_array_equal(processor.transform(rows), expected)
+
+
+def test_fast_text_check_and_boosting_keeps_nan_and_ordinal(cfg):
+    df = pd.DataFrame({
+        "AMT_INCOME_TOTAL": [100.0, None, 300.0],
+        "FLAG_OWN_CAR": [1, 0, None],
+        "NAME_INCOME_TYPE": pd.Categorical(["Working", "Pensioner", None]),
+    })
+    for model in ("lightgbm", "xgboost"):
+        p = build_preprocessor(df, cfg, model).fit(df)
+        out = p.transform(pd.DataFrame({
+            "AMT_INCOME_TOTAL": [None, 200.0],
+            "FLAG_OWN_CAR": [None, 1],
+            "NAME_INCOME_TYPE": ["Unseen", None],
+        }))
+        assert p.get_feature_names_out().tolist() == [
+            "numerical__AMT_INCOME_TOTAL",
+            "categorical__NAME_INCOME_TYPE",
+            "binary__FLAG_OWN_CAR",
+        ]
+        assert np.isnan(out[0, 0]) and np.isnan(out[0, 2])
+        assert out[0, 1] == -1.0 and np.isnan(out[1, 1])
+
+    bad_cat = df.assign(NAME_INCOME_TYPE=pd.Categorical([1, 2, 3]))
+    with pytest.raises(TypeError, match="NAME_INCOME_TYPE"):
+        group_features(bad_cat, cfg)
+    bad_obj = df.assign(NAME_INCOME_TYPE=pd.Series(["Working", 123, None], dtype=object))
+    with pytest.raises(TypeError, match="NAME_INCOME_TYPE"):
+        group_features(bad_obj, cfg)

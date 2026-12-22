@@ -1,4 +1,9 @@
-"""Kiểm tra dữ liệu Gold và xây dựng pipeline tiền xử lý cho từng fold."""
+"""Kiểm tra dữ liệu Gold và xây dựng pipeline tiền xử lý cho từng fold.
+
+- Kiểm tra khóa hồ sơ và tách TARGET trước khi chia tập theo tỷ lệ nhãn.
+- Chỉ fit bộ tiền xử lý trên phần huấn luyện của từng fold để tránh rò rỉ.
+- Khi dự đoán, phân biệt ô thiếu với danh mục mới ở nhánh mã hóa ordinal.
+"""
 from copy import deepcopy
 from functools import partial
 from numbers import Real
@@ -11,8 +16,9 @@ import yaml
 from pandas.api import types as pt
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import MissingIndicator, SimpleImputer
+from sklearn.model_selection import train_test_split
 from sklearn.pipeline import FeatureUnion, Pipeline
-from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, RobustScaler
+from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, OrdinalEncoder, RobustScaler
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "model_config.yaml"
 
@@ -184,6 +190,17 @@ def load_config(path: Path = CONFIG_PATH) -> dict:
     data = _section(config, "data", ("id_column", "target_column"))
     ids = [data["id_column"], data["target_column"]]
     _names(ids, "ID và TARGET")
+    project = config.get("project", {})
+    if "random_state" in project and (isinstance(project["random_state"], bool)
+                                      or not isinstance(project["random_state"], int)):
+        raise ValueError("project.random_state phải là số nguyên.")
+    if "split" in config:
+        split = _section(config, "split", ("test_size", "shuffle", "stratify"))
+        _bools(split, ("shuffle", "stratify"), "split")
+        if type(split["test_size"]) not in (int, float) or not 0 < split["test_size"] < 1:
+            raise ValueError("split.test_size phải trong (0, 1).")
+        if split["stratify"] and not split["shuffle"]:
+            raise ValueError("split.stratify=true yêu cầu split.shuffle=true.")
     schema = data.get("schema_validation", {})
     if not isinstance(schema, dict):
         raise ValueError("data.schema_validation phải là một mapping.")
@@ -203,7 +220,7 @@ def load_config(path: Path = CONFIG_PATH) -> dict:
         raise ValueError("numerical.scaled_clip phải là số dương hữu hạn hoặc null.")
 
     cat = _section(prep, "categorical", ("fill_value",))
-    _options(cat, "categorical", imputer=("constant", "most_frequent"), encoder=("onehot",),
+    _options(cat, "categorical", imputer=("constant", "most_frequent"), encoder=("onehot", "ordinal"),
              handle_unknown=("ignore", "error", "infrequent_if_exist"))
     if not isinstance(cat["fill_value"], str) or not cat["fill_value"]:
         raise ValueError("categorical.fill_value cần một chuỗi khác rỗng.")
@@ -227,7 +244,12 @@ def load_config(path: Path = CONFIG_PATH) -> dict:
     models = _section(config, "models")
     for name in models:
         keys = ("enabled", "use_scaler")
-        _bools(_section(models, name, keys), keys, f"models.{name}")
+        section = _section(models, name, keys)
+        _bools(section, (*keys, "keep_missing"), f"models.{name}")
+        if section.get("keep_missing") and section["use_scaler"]:
+            raise ValueError(f"models.{name} không thể bật đồng thời keep_missing và use_scaler.")
+        if "categorical_encoder" in section and section["categorical_encoder"] not in ("onehot", "ordinal"):
+            raise ValueError(f"models.{name}.categorical_encoder chỉ hỗ trợ ('onehot', 'ordinal').")
     if not any(m["enabled"] for m in models.values()):
         raise ValueError("Cần bật ít nhất một mô hình.")
     return config
@@ -296,10 +318,18 @@ def _check_names(frame, config, full_gold):
 
 
 def _check_text(s):
-    if not isinstance(s.dtype, pd.StringDtype):
-        for value in s.dropna():
+    if isinstance(s.dtype, pd.StringDtype):
+        return
+    if isinstance(s.dtype, pd.CategoricalDtype):
+        for value in s.cat.categories:
             if not isinstance(value, str):
                 raise TypeError(f"{s.name} cần chuỗi, nhận {type(value).__name__}.")
+        return
+    if pt.infer_dtype(s, skipna=True) in {"string", "empty"}:
+        return
+    for value in s.dropna():
+        if not isinstance(value, str):
+            raise TypeError(f"{s.name} cần chuỗi, nhận {type(value).__name__}.")
 
 
 def _check_binary(s):
@@ -461,6 +491,48 @@ def validate_train_test_alignment(train_df, test_df, config, *, full_gold=None):
         _validate_handoff(train_df, test_df, config["data"], check_rows=bool(full_gold))
 
 
+def split_data(
+    df: pd.DataFrame,
+    config: dict,
+    *,
+    full_gold=None,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series]:
+    """Tách ID, nhãn TARGET và chia 80/20 Stratified trước khi fit Pipeline."""
+    _inspect(df, config, full_gold=full_gold)
+    data = config["data"]
+    key, target = data["id_column"], data["target_column"]
+    if target not in df:
+        raise ValueError(f"Dữ liệu huấn luyện cần cột nhãn {target}.")
+    labels = [data.get("negative_label", 0), data.get("positive_label", 1)]
+    if df[target].isna().any() or not df[target].isin(labels).all():
+        raise ValueError(f"{target} chỉ nhận {labels} và không được thiếu.")
+
+    if key in df:
+        if df[key].isna().any() or not df[key].is_unique:
+            raise ValueError(f"{key} bị thiếu hoặc trùng.")
+        work = df.set_index(key)
+    elif df.index.name == key:
+        if df.index.isna().any() or not df.index.is_unique:
+            raise ValueError(f"{key} bị thiếu hoặc trùng.")
+        work = df
+    else:
+        raise ValueError(f"Thiếu cột định danh {key}.")
+
+    X = work.drop(columns=[target])
+    y = work[target].astype(int)
+    split = _section(config, "split", ("test_size", "shuffle", "stratify"))
+    random_state = config.get("project", {}).get("random_state")
+    stratify = y if split["stratify"] else None
+    return train_test_split(
+        X,
+        y,
+        test_size=split["test_size"],
+        random_state=random_state,
+        shuffle=split["shuffle"],
+        stratify=stratify,
+    )
+
+
 def group_features(df, config):
     """Giữ thứ tự cột, chấp nhận tập con sau split_data kể cả khi ID là index."""
     return _inspect(df, config)
@@ -493,7 +565,7 @@ def _normalize_numbers(frame):
 def _normalize_categories(frame):
     for _, s in frame.items():
         _check_text(s)
-    return frame.astype(object).where(frame.notna(), np.nan)
+    return frame.to_numpy(dtype=object, copy=True, na_value=np.nan)
 
 
 def _binary_values(frame):
@@ -513,11 +585,26 @@ class _GoldRobustScaler(RobustScaler):
         return super().fit(X, y)
 
 
+class _GoldOrdinalEncoder(OrdinalEncoder):
+    """Giữ NaN ngay cả khi cột trong fold huấn luyện có đủ dữ liệu."""
+
+    def transform(self, X):
+        # OrdinalEncoder có thể coi NaN xuất hiện lần đầu là danh mục lạ (-1).
+        missing = pd.isna(X)
+        encoded = super().transform(X)
+        encoded[missing] = np.nan
+        return encoded
+
+
 def _transform(fn, **kwargs):
     return FunctionTransformer(fn, kw_args=kwargs, feature_names_out="one-to-one")
 
 
-def build_numerical_pipeline(config, use_scaler=True, *, add_indicator=None):
+def build_numerical_pipeline(config, use_scaler=True, *, add_indicator=None, keep_missing=False):
+    if keep_missing:
+        if use_scaler:
+            raise ValueError("Không hỗ trợ use_scaler=True khi keep_missing=True.")
+        return Pipeline([("normalize", _transform(_normalize_numbers))])
     num = config["preprocessing"]["numerical"]
     steps = []
     if use_scaler:
@@ -539,21 +626,34 @@ def build_numerical_pipeline(config, use_scaler=True, *, add_indicator=None):
     return Pipeline([("normalize", _transform(_normalize_numbers)), *steps])
 
 
-def build_categorical_pipeline(config):
+def build_categorical_pipeline(config, encoder=None):
     cat = config["preprocessing"]["categorical"]
-    if cat["encoder"] != "onehot":
-        raise ValueError("Hiện chỉ hỗ trợ encoder: onehot.")
-    return Pipeline([
-        ("normalize", _transform(_normalize_categories)),
-        ("imputer", SimpleImputer(strategy=cat["imputer"], fill_value=cat["fill_value"],
-                                  keep_empty_features=True)),
-        ("encoder", OneHotEncoder(handle_unknown=cat["handle_unknown"])),
-    ])
+    encoder = encoder or cat["encoder"]
+    if encoder == "onehot":
+        return Pipeline([
+            ("normalize", _transform(_normalize_categories)),
+            ("imputer", SimpleImputer(strategy=cat["imputer"], fill_value=cat["fill_value"],
+                                      keep_empty_features=True)),
+            ("encoder", OneHotEncoder(handle_unknown=cat["handle_unknown"])),
+        ])
+    if encoder == "ordinal":
+        # Giữ nguyên NaN cho cây Boosting; nhãn lạ khi suy luận gán -1.
+        return Pipeline([
+            ("normalize", _transform(_normalize_categories)),
+            ("encoder", _GoldOrdinalEncoder(
+                handle_unknown="use_encoded_value",
+                unknown_value=-1,
+                encoded_missing_value=np.nan,
+            )),
+        ])
+    raise ValueError("Hiện chỉ hỗ trợ encoder: ('onehot', 'ordinal').")
 
 
-def build_binary_pipeline(config):
+def build_binary_pipeline(config, *, keep_missing=False):
     binary = config["preprocessing"]["binary"]
     _options(binary, "binary", imputer=("most_frequent",), encoder=(None,), scaler=(None,))
+    if keep_missing:
+        return Pipeline([("validate", _transform(_binary_values))])
     return Pipeline([
         ("validate", _transform(_binary_values)),
         ("imputer", SimpleImputer(strategy=binary["imputer"], keep_empty_features=True)),
@@ -643,20 +743,28 @@ def build_preprocessor(df, config, model_name="logistic_regression") -> ColumnTr
         removed.update(HISTORY_FLAG_COLS)
     flags = [c for c in groups["binary"] if c not in removed]
     numbers = groups["numerical"]
-    plain, pairs = _indicator_plan(numbers, flags, prep)
+    keep_missing = model.get("keep_missing", False)
+    cat_encoder = model.get("categorical_encoder") or prep["categorical"]["encoder"]
 
     parts = []
-    for name, no_flag in (("numerical_plain", True), ("numerical", False)):
-        cols = [c for c in numbers if (c in plain) == no_flag]
-        if cols:
-            add = prep["numerical"]["add_indicator"] and not no_flag
-            pipe = build_numerical_pipeline(config, model["use_scaler"], add_indicator=add)
-            parts.append((name, pipe, cols))
+    if keep_missing:
+        if numbers:
+            parts.append(("numerical", build_numerical_pipeline(
+                config, model["use_scaler"], keep_missing=True), numbers))
+    else:
+        plain, pairs = _indicator_plan(numbers, flags, prep)
+        for name, no_flag in (("numerical_plain", True), ("numerical", False)):
+            cols = [c for c in numbers if (c in plain) == no_flag]
+            if cols:
+                add = prep["numerical"]["add_indicator"] and not no_flag
+                pipe = build_numerical_pipeline(config, model["use_scaler"], add_indicator=add)
+                parts.append((name, pipe, cols))
     if groups["categorical"]:
-        parts.append(("categorical", build_categorical_pipeline(config), groups["categorical"]))
+        parts.append(("categorical", build_categorical_pipeline(config, encoder=cat_encoder),
+                      groups["categorical"]))
     if flags:
-        parts.append(("binary", build_binary_pipeline(config), flags))
-    if pairs:
+        parts.append(("binary", build_binary_pipeline(config, keep_missing=keep_missing), flags))
+    if not keep_missing and pairs:
         recovered = Pipeline([
             ("normalize", _transform(_normalize_numbers)),
             ("missing", MissingIndicator(error_on_new=False)),
@@ -686,7 +794,9 @@ def _self_test():
             z = processor.transform(valid)
             names = processor.get_feature_names_out()
             assert x.shape == z.shape == (3, len(set(names)))
-            assert np.isfinite(x).all() and np.isfinite(z).all()
+            assert not np.isinf(x).any() and not np.isinf(z).any()
+            if not settings.get("keep_missing", False):
+                assert np.isfinite(x).all() and np.isfinite(z).all()
             print(f"PASS - {name}: train {x.shape}, inference {z.shape}")
     print("PASS - Preprocessing")
 

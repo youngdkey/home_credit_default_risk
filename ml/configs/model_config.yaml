@@ -59,7 +59,7 @@ preprocessing:
   categorical:
     imputer: constant
     fill_value: "__MISSING__"
-    encoder: onehot
+    encoder: onehot # Hỗ trợ 'onehot' (mô hình tuyến tính/RF) hoặc 'ordinal' (LightGBM/XGBoost)
     handle_unknown: ignore
 
   #5.3 Xử lý biến cờ nhị phân (0/1, ngoài các cột đã có tiền tố FLAG_)
@@ -112,6 +112,8 @@ models:
   logistic_regression:
     enabled: true
     use_scaler: true # Bật RobustScaler + scaled_clip để lbfgs hội tụ ổn định
+    keep_missing: false # Điền thiếu + sinh cờ missingindicator cho mô hình tuyến tính
+    categorical_encoder: onehot
 
     params:
       C: 1.0 # Nghịch đảo cường độ điều chuẩn L2
@@ -122,6 +124,8 @@ models:
   random_forest:
     enabled: true
     use_scaler: false
+    keep_missing: false # Điền thiếu để đảm bảo tương thích mọi phiên bản sklearn RF
+    categorical_encoder: onehot
 
     params:
       n_estimators: 200
@@ -134,6 +138,8 @@ models:
   lightgbm:
     enabled: true
     use_scaler: false
+    keep_missing: true # Giữ NaN tự nhiên cho Sparsity-aware Split (không median/missingindicator)
+    categorical_encoder: ordinal # Mã hóa nguyên 1 cột/biến (NaN giữ nguyên, unseen -> -1)
 
     params:
       n_estimators: 400
@@ -153,6 +159,8 @@ models:
   xgboost:
     enabled: true
     use_scaler: false
+    keep_missing: true # Giữ NaN tự nhiên cho Default Direction của XGBoost
+    categorical_encoder: ordinal # Mã hóa nguyên 1 cột/biến (giữ 187 cột cho SHAP & Feature Selection)
 
     params:
       n_estimators: 400
@@ -163,6 +171,7 @@ models:
       colsample_bytree: 0.8
       reg_alpha: 0.1
       reg_lambda: 1.0
+      tree_method: hist
       eval_metric: auc
       n_jobs: 2
 
@@ -195,7 +204,7 @@ evaluation:
     costs:
       fn_default_loss: 10.0 # Chi phí duyệt nhầm 1 hồ sơ vỡ nợ ở vùng LOW_RISK
       fp_opportunity_loss: 1.0 # Chi phí từ chối nhầm 1 khách hàng tốt ở vùng HIGH_RISK
-      manual_review_cost: 1.5 # Chi phí thẩm định thủ công + rủi ro tồn đọng ở vùng MEDIUM_RISK
+      manual_review_cost: 0.7 # Chi phí thẩm định thủ công ở vùng MEDIUM_RISK (< 10/11 để tồn tại khoảng tối ưu [T1, T2))
 
 #9 CẤU HÌNH TỐI ƯU SIÊU THAM SỐ
 tuning:
