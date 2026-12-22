@@ -1,0 +1,252 @@
+#1 Thông tin dự án
+project:
+  name: Home_Credit_Default_Risk
+  task: binary_classification # Bài toán phân loại nhị phân
+  version: "1.0"
+  random_state: 42
+
+#2 Cấu hình dữ liệu
+
+data:
+  train_path: data/exports/gold_train.parquet
+  test_path: data/exports/gold_test.parquet
+
+  target_column: TARGET
+  id_column: SK_ID_CURR
+
+  expected_train_rows: 307511
+  expected_test_rows: 48744
+
+  positive_label: 1
+  negative_label: 0
+
+  #2.1 Kiểm tra cấu trúc dữ liệu đầu vào từ Gold Layer
+  schema_validation:
+    enabled: true
+    check_column_names: true         # Kiểm tra tên các cột
+    check_data_types: true           # Kiểm tra kiểu dữ liệu
+    check_train_test_alignment: true # Kiểm tra sự đồng nhất feature giữa Train và Test
+
+    # Các khóa phụ không được phép xuất hiện sau khi tổng hợp
+    forbidden_columns:
+      - SK_ID_PREV
+      - SK_ID_BUREAU
+
+#3 Chia tập dữ liệu TRAIN và TEST
+split:
+  test_size: 0.2 # 20% dữ liệu dành cho việc đánh giá cuối cùng
+  shuffle: true  # xáo trộn dữ liệu trước khi chia
+  stratify: true  # bảo toàn tỷ lệ nhãn TARGET ( duy trì tỷ lệ nhãn giữa Train và Test )
+
+#4 KIỂM ĐỊNH CHÉO CROSS VALIDATION
+cross_validation:
+  method: StratifiedKFold     # Kiểm định chéo phân tầng
+  n_splits: 5                # Chia thành 5 phần
+  shuffle: true              # Xáo trộn trước khi chia Fold
+  save_oof_predictions: true # Lưu dự đoán Out-of-Fold
+
+#5 CẤU HÌNH TIỀN XỬ LÝ DỮ LIỆU
+preprocessing:
+  #5.1 Xử lý biến định lượng
+  numerical:
+    imputer: median # Điền thiếu bằng trung vị để không bị kéo lệch bởi ngoại lai thu nhập/dư nợ
+    scaler: robust # Chuẩn hóa theo Median & IQR trước khi điền thiếu (chỉ bật khi use_scaler: true)
+    scaled_clip: 25.0 # Giới hạn biên độ sau RobustScaler cho mô hình tuyến tính (xử lý cột IQR=0 có đuôi cực lớn)
+    add_indicator: true # Sinh cờ báo thiếu để giữ tín hiệu khách hàng chưa có lịch sử
+    deduplicate_indicators: true # Loại bỏ cờ thiếu trùng khít với HAS_*_HISTORY, IS_APP_EMPLOYED_ANOMALY hoặc trùng nhóm bảng
+
+  #5.2 Xử lý biến phân loại (13 cột chuỗi trong Gold)
+  categorical:
+    imputer: constant
+    fill_value: "__MISSING__"
+    encoder: onehot # Hỗ trợ 'onehot' (mô hình tuyến tính/RF) hoặc 'ordinal' (LightGBM/XGBoost)
+    handle_unknown: ignore
+
+  #5.3 Xử lý biến cờ nhị phân (0/1, ngoài các cột đã có tiền tố FLAG_)
+  binary:
+    imputer: most_frequent
+    scaler: null
+    encoder: null # Giữ nguyên giá trị 0/1, không chuẩn hóa và không One-Hot
+    columns:
+      # 6 cờ độ phủ lịch sử từ tầng Gold Vòng 2
+      - HAS_BUREAU_HISTORY
+      - HAS_PREVIOUS_HISTORY
+      - HAS_BUREAU_BALANCE_HISTORY
+      - HAS_POS_HISTORY
+      - HAS_CREDIT_CARD_HISTORY
+      - HAS_INSTALLMENTS_HISTORY
+      # 8 cờ trạng thái, bất thường và đối chiếu địa lý từ tầng Staging
+      - IS_APP_EMPLOYED_ANOMALY
+      - EMERGENCYSTATE_MODE
+      - REG_REGION_NOT_LIVE_REGION
+      - REG_REGION_NOT_WORK_REGION
+      - LIVE_REGION_NOT_WORK_REGION
+      - REG_CITY_NOT_LIVE_CITY
+      - REG_CITY_NOT_WORK_CITY
+      - LIVE_CITY_NOT_WORK_CITY
+
+  #5.4 Kiểm soát các cột có tỷ lệ thiếu cao (55 cột >= 50% sau LEFT JOIN)
+  high_missing:
+    threshold: 0.5
+    action: report_only # Chỉ báo cáo, không xóa cột vì thiếu lịch sử là tín hiệu nghiệp vụ
+
+  #5.5 Xử lý giá trị ngoại lai gốc
+  outliers:
+    method: none # Bảo toàn giá trị cực đoan thật (số ngày quá hạn, dư nợ cao) cho các mô hình cây
+
+  #5.6 Quy tắc bảo toàn thông tin nghiệp vụ
+  business_rules:
+    preserve_employed_anomaly_flag: true # Giữ IS_APP_EMPLOYED_ANOMALY, không tạo cờ thiếu trùng cho DAYS_EMPLOYED
+    preserve_car_ownership_flag: true # Giữ FLAG_OWN_CAR độc lập với cờ thiếu của OWN_CAR_AGE
+    preserve_history_missing_flags: true # Bảo toàn tín hiệu khuyết của các biến lịch sử
+
+#6 Xử lý mất cân bằng dữ liệu (~8.07% nhãn TARGET = 1)
+class_imbalance:
+  strategy: class_weight
+  compare_unweighted: true
+  use_smote: false
+
+#7 Cấu hình các mô hình MACHINE LEARNING
+models:
+  #7.1 Logistic Regression (Baseline tuyến tính)
+  logistic_regression:
+    enabled: true
+    use_scaler: true # Bật RobustScaler + scaled_clip để lbfgs hội tụ ổn định
+    keep_missing: false # Điền thiếu + sinh cờ missingindicator cho mô hình tuyến tính
+    categorical_encoder: onehot
+
+    params:
+      C: 1.0 # Nghịch đảo cường độ điều chuẩn L2
+      max_iter: 1000
+      solver: lbfgs
+
+  #7.2 Random Forest (Bagging - Ensemble cây độc lập)
+  random_forest:
+    enabled: true
+    use_scaler: false
+    keep_missing: false # Điền thiếu để đảm bảo tương thích mọi phiên bản sklearn RF
+    categorical_encoder: onehot
+
+    params:
+      n_estimators: 200
+      max_depth: 15 # Chặn mọc cây quá sâu gây học vẹt và tốn RAM trên 246k dòng
+      min_samples_leaf: 10 # Làm mượt xác suất tại nút lá
+      max_features: sqrt
+      n_jobs: 2
+
+  #7.3 LightGBM (Gradient Boosting ưu tiên lá - Ứng viên chính)
+  lightgbm:
+    enabled: true
+    use_scaler: false
+    keep_missing: true # Giữ NaN tự nhiên cho Sparsity-aware Split (không median/missingindicator)
+    categorical_encoder: ordinal # Mã hóa nguyên 1 cột/biến (NaN giữ nguyên, unseen -> -1)
+
+    params:
+      n_estimators: 400
+      learning_rate: 0.05
+      num_leaves: 31
+      max_depth: -1
+      min_child_samples: 50 # Chống cắt lá quá nhỏ bắt nhiễu ngoại lai tài chính
+      subsample: 0.8
+      subsample_freq: 1 # Bắt buộc > 0 để kích hoạt lấy mẫu dòng (bagging) trong LightGBM
+      colsample_bytree: 0.8
+      reg_alpha: 0.1
+      reg_lambda: 1.0
+      n_jobs: 2
+      verbosity: -1
+
+  #7.4 XGBoost (Gradient Boosting theo tầng - Đối chứng mạnh)
+  xgboost:
+    enabled: true
+    use_scaler: false
+    keep_missing: true # Giữ NaN tự nhiên cho Default Direction của XGBoost
+    categorical_encoder: ordinal # Mã hóa nguyên 1 cột/biến (giữ 187 cột cho SHAP & Feature Selection)
+
+    params:
+      n_estimators: 400
+      learning_rate: 0.05
+      max_depth: 6
+      min_child_weight: 10 # Bảo vệ nút lá trên tập dữ liệu mất cân bằng lớp
+      subsample: 0.8
+      colsample_bytree: 0.8
+      reg_alpha: 0.1
+      reg_lambda: 1.0
+      tree_method: hist
+      eval_metric: auc
+      n_jobs: 2
+
+#8 CẤU HÌNH ĐÁNH GIÁ & PHÂN TẦNG RỦI RO
+evaluation:
+  # Chỉ số chính để lựa chọn mô hình
+  primary_metric: roc_auc
+
+  # Các chỉ số đánh giá bổ sung
+  secondary_metrics:
+    - average_precision
+    - precision
+    - recall
+    - f1
+
+  # Ma trận nhầm lẫn
+  confusion_matrix: true
+
+  # Ngưỡng phân loại tham chiếu ban đầu khi chạy CV
+  default_threshold: 0.5
+
+  # Sử dụng xác suất Out-of-Fold để tối ưu cặp ngưỡng (T1, T2) ở Task 20
+  threshold_source: oof
+
+  # Cấu hình tối ưu 3 tầng rủi ro (LOW_RISK / MEDIUM_RISK / HIGH_RISK) cho evaluate.py
+  risk_tiering:
+    t1_grid: [0.03, 0.25, 0.005] # [min, max, step] cho ngưỡng duyệt tự động (p < T1)
+    t2_grid: [0.15, 0.65, 0.01] # [min, max, step] cho ngưỡng từ chối tự động (p >= T2)
+    min_tier_gap: 0.05 # Khoảng cách tối thiểu T2 - T1 cho vùng thẩm định thủ công (MANUAL_REVIEW)
+    costs:
+      fn_default_loss: 10.0 # Chi phí duyệt nhầm 1 hồ sơ vỡ nợ ở vùng LOW_RISK
+      fp_opportunity_loss: 1.0 # Chi phí từ chối nhầm 1 khách hàng tốt ở vùng HIGH_RISK
+      manual_review_cost: 0.7 # Chi phí thẩm định thủ công ở vùng MEDIUM_RISK (< 10/11 để tồn tại khoảng tối ưu [T1, T2))
+
+#9 CẤU HÌNH TỐI ƯU SIÊU THAM SỐ
+tuning:
+  enabled: true
+  method: optuna # Kết hợp GridSampler lấy mẫu không lặp trên lưới tham số rời rạc đã lọc bỏ vùng underfit/overfit
+  n_trials: 25
+  tune_best_model_only: true
+  direction: maximize
+
+  search_space:
+    logistic_regression:
+      C: [0.01, 0.1, 0.5, 1.0, 5.0, 10.0]
+
+    random_forest:
+      n_estimators: [200, 300]
+      max_depth: [12, 15, 18]
+      min_samples_leaf: [5, 10, 20]
+
+    lightgbm:
+      n_estimators: [300, 400, 600]
+      learning_rate: [0.03, 0.05]
+      num_leaves: [23, 31, 47]
+      min_child_samples: [50, 100]
+      colsample_bytree: [0.7, 0.8]
+
+    xgboost:
+      n_estimators: [300, 400, 600]
+      learning_rate: [0.03, 0.05]
+      max_depth: [4, 6, 7]
+      min_child_weight: [5, 10]
+      colsample_bytree: [0.7, 0.8]
+
+#10 CẤU HÌNH LƯU KẾT QUẢ THỰC NGHIỆM
+output:
+    model_path: models/best_model.joblib
+
+    thresholds_path: ml/configs/thresholds.json
+
+    cv_results_path: data/exports/cv_results.csv
+
+    oof_predictions_path: data/exports/oof_predictions.parquet
+
+    metrics_path: data/exports/evaluation_metrics.json
+
+    feature_names_path: data/exports/feature_names.json
