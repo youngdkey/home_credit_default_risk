@@ -100,6 +100,72 @@ preprocessing:
     preserve_car_ownership_flag: true # Giữ FLAG_OWN_CAR độc lập với cờ thiếu của OWN_CAR_AGE
     preserve_history_missing_flags: true # Bảo toàn tín hiệu khuyết của các biến lịch sử
 
+  #5.7 Lọc đặc trưng sau tầng Gold (Đã chốt Pruned-132 sau đối chứng 5-Fold CV: bỏ 55 cột trùng & nhiễu)
+  feature_selection:
+    enabled: true
+    mode: drop # 'drop' (bỏ drop_columns) hoặc 'keep' (chỉ giữ keep_columns)
+    drop_columns:
+      # 28 cột trùng biến thể tòa nhà (_MODE / _MEDI trùng với _AVG, |r| = 0,97 - 0,998)
+      - APARTMENTS_MEDI
+      - APARTMENTS_MODE
+      - BASEMENTAREA_MEDI
+      - BASEMENTAREA_MODE
+      - COMMONAREA_MEDI
+      - COMMONAREA_MODE
+      - ELEVATORS_MEDI
+      - ELEVATORS_MODE
+      - ENTRANCES_MEDI
+      - ENTRANCES_MODE
+      - FLOORSMAX_MEDI
+      - FLOORSMAX_MODE
+      - FLOORSMIN_MEDI
+      - FLOORSMIN_MODE
+      - LANDAREA_MEDI
+      - LANDAREA_MODE
+      - LIVINGAPARTMENTS_MEDI
+      - LIVINGAPARTMENTS_MODE
+      - LIVINGAREA_MEDI
+      - LIVINGAREA_MODE
+      - NONLIVINGAPARTMENTS_MEDI
+      - NONLIVINGAPARTMENTS_MODE
+      - NONLIVINGAREA_MEDI
+      - NONLIVINGAREA_MODE
+      - YEARS_BEGINEXPLUATATION_MEDI
+      - YEARS_BEGINEXPLUATATION_MODE
+      - YEARS_BUILD_MEDI
+      - YEARS_BUILD_MODE
+      # 2 cột trùng cửa sổ vòng tròn xã hội (trùng với _30_CNT_SOCIAL_CIRCLE)
+      - DEF_60_CNT_SOCIAL_CIRCLE
+      - OBS_60_CNT_SOCIAL_CIRCLE
+      # 15 cột gần như hằng số (1 giá trị chiếm >= 99,5% hồ sơ, không đóng góp)
+      - FLAG_CONT_MOBILE
+      - FLAG_DOCUMENT_10
+      - FLAG_DOCUMENT_11
+      - FLAG_DOCUMENT_12
+      - FLAG_DOCUMENT_14
+      - FLAG_DOCUMENT_15
+      - FLAG_DOCUMENT_17
+      - FLAG_DOCUMENT_19
+      - FLAG_DOCUMENT_2
+      - FLAG_DOCUMENT_20
+      - FLAG_DOCUMENT_21
+      - FLAG_DOCUMENT_4
+      - FLAG_DOCUMENT_7
+      - FLAG_DOCUMENT_9
+      - FLAG_MOBIL
+      # 10 cột tín hiệu ~0 (IV < 0,005, Permutation <= 0, SHAP < 0,005)
+      - CC_DPD_MONTH_COUNT
+      - CNT_FAM_MEMBERS
+      - FLAG_OWN_REALTY
+      - HAS_BUREAU_BALANCE_HISTORY
+      - HAS_CREDIT_CARD_HISTORY
+      - HAS_INSTALLMENTS_HISTORY
+      - HAS_POS_HISTORY
+      - HAS_PREVIOUS_HISTORY
+      - OBS_30_CNT_SOCIAL_CIRCLE
+      - REG_REGION_NOT_LIVE_REGION
+    keep_columns: []
+
 #6 Xử lý mất cân bằng dữ liệu (~8.07% nhãn TARGET = 1)
 class_imbalance:
   strategy: class_weight
@@ -173,7 +239,7 @@ models:
       reg_lambda: 1.0
       tree_method: hist
       eval_metric: auc
-      n_jobs: 2
+      n_jobs: 4
 
 #8 CẤU HÌNH ĐÁNH GIÁ & PHÂN TẦNG RỦI RO
 evaluation:

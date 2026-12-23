@@ -24,7 +24,11 @@ from ml.src.preprocess import (
 
 @pytest.fixture
 def cfg():
-    return load_config()
+    loaded = load_config()
+    # Tắt lọc cột toàn cục trong các test đơn vị kiểm tra cơ chế ColumnTransformer trên bảng giả lập.
+    if "feature_selection" in loaded.get("preprocessing", {}):
+        loaded["preprocessing"]["feature_selection"]["enabled"] = False
+    return loaded
 
 
 @pytest.fixture
@@ -504,3 +508,38 @@ def test_fast_text_check_and_boosting_keeps_nan_and_ordinal(cfg):
     bad_obj = df.assign(NAME_INCOME_TYPE=pd.Series(["Working", 123, None], dtype=object))
     with pytest.raises(TypeError, match="NAME_INCOME_TYPE"):
         group_features(bad_obj, cfg)
+
+
+def test_feature_selection_drop_and_keep_modes(gold, cfg):
+    cfg_drop = yaml.safe_load(yaml.safe_dump(cfg))
+    cfg_drop["preprocessing"]["feature_selection"] = {
+        "enabled": True,
+        "mode": "drop",
+        "drop_columns": ["OWN_CAR_AGE", "IS_APP_EMPLOYED_ANOMALY"],
+        "keep_columns": [],
+    }
+    p_drop = build_preprocessor(gold, cfg_drop, "xgboost").fit(gold)
+    names_drop = p_drop.get_feature_names_out().tolist()
+    assert not any(n.endswith("__OWN_CAR_AGE") or n.endswith("__IS_APP_EMPLOYED_ANOMALY") for n in names_drop)
+    assert p_drop.transform(gold.drop(columns=["TARGET", "SK_ID_CURR"])).shape[1] == len(names_drop)
+
+    cfg_keep = yaml.safe_load(yaml.safe_dump(cfg))
+    cfg_keep["preprocessing"]["feature_selection"] = {
+        "enabled": True,
+        "mode": "keep",
+        "drop_columns": [],
+        "keep_columns": ["AMT_INCOME_TOTAL", "NAME_INCOME_TYPE"],
+    }
+    p_keep = build_preprocessor(gold, cfg_keep, "logistic_regression").fit(gold)
+    names_keep = p_keep.get_feature_names_out().tolist()
+    assert any("AMT_INCOME_TOTAL" in n for n in names_keep)
+    assert any("NAME_INCOME_TYPE" in n for n in names_keep)
+    assert not any("BUR_LOAN_COUNT" in n or "FLAG_OWN_CAR" in n for n in names_keep)
+
+
+def test_default_config_pruned_132_enabled():
+    real_cfg = load_config()
+    fs = real_cfg["preprocessing"]["feature_selection"]
+    assert fs["enabled"] is True
+    assert fs["mode"] == "drop"
+    assert len(fs["drop_columns"]) == 55

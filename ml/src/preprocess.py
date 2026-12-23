@@ -241,6 +241,14 @@ def load_config(path: Path = CONFIG_PATH) -> dict:
     rules = _section(prep, "business_rules", ("preserve_employed_anomaly_flag",))
     _bools(rules, ("preserve_employed_anomaly_flag", "preserve_car_ownership_flag",
                    "preserve_history_missing_flags"), "business_rules")
+    if "feature_selection" in prep:
+        fs = _section(prep, "feature_selection")
+        _bools(fs, ("enabled",), "preprocessing.feature_selection")
+        if "mode" in fs:
+            _options(fs, "preprocessing.feature_selection", mode=("drop", "keep"))
+        for key in ("drop_columns", "keep_columns"):
+            if key in fs:
+                _names(fs[key], f"preprocessing.feature_selection.{key}")
     models = _section(config, "models")
     for name in models:
         keys = ("enabled", "use_scaler")
@@ -743,6 +751,21 @@ def build_preprocessor(df, config, model_name="logistic_regression") -> ColumnTr
         removed.update(HISTORY_FLAG_COLS)
     flags = [c for c in groups["binary"] if c not in removed]
     numbers = groups["numerical"]
+    cats = groups["categorical"]
+    fs = prep.get("feature_selection", {})
+    if fs.get("enabled", False):
+        mode = fs.get("mode", "drop")
+        if mode == "drop":
+            dropped = set(fs.get("drop_columns", []))
+            keep_fn = lambda col: col not in dropped
+        elif mode == "keep":
+            kept = set(fs.get("keep_columns", []))
+            keep_fn = lambda col: col in kept
+        else:
+            raise ValueError("preprocessing.feature_selection.mode chỉ hỗ trợ ('drop', 'keep').")
+        numbers = [c for c in numbers if keep_fn(c)]
+        cats = [c for c in cats if keep_fn(c)]
+        flags = [c for c in flags if keep_fn(c)]
     keep_missing = model.get("keep_missing", False)
     cat_encoder = model.get("categorical_encoder") or prep["categorical"]["encoder"]
 
@@ -759,9 +782,8 @@ def build_preprocessor(df, config, model_name="logistic_regression") -> ColumnTr
                 add = prep["numerical"]["add_indicator"] and not no_flag
                 pipe = build_numerical_pipeline(config, model["use_scaler"], add_indicator=add)
                 parts.append((name, pipe, cols))
-    if groups["categorical"]:
-        parts.append(("categorical", build_categorical_pipeline(config, encoder=cat_encoder),
-                      groups["categorical"]))
+    if cats:
+        parts.append(("categorical", build_categorical_pipeline(config, encoder=cat_encoder), cats))
     if flags:
         parts.append(("binary", build_binary_pipeline(config, keep_missing=keep_missing), flags))
     if not keep_missing and pairs:
