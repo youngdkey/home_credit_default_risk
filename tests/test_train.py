@@ -153,3 +153,128 @@ def test_cv_and_tuning_end_to_end(tmp_path, monkeypatch, synthetic_gold):
     loaded = joblib.load(model_path)
     hold_probs = loaded.predict_proba(X_hold)[:, 1]
     assert hold_probs.shape == (len(X_hold),) and np.all((hold_probs >= 0) & (hold_probs <= 1))
+
+
+def test_build_soft_voting_ensemble_and_importances(tmp_path, synthetic_gold):
+    cfg = load_config()
+    X_dev, X_hold, y_dev, _ = split_data(synthetic_gold, cfg)
+    xgb_params = tr.build_estimator_params("xgboost", False, cfg, y_dev, {
+        "n_estimators": 6, "max_depth": 2, "min_child_weight": 2, "n_jobs": 1,
+    })
+    lgb_params = tr.build_estimator_params("lightgbm", False, cfg, y_dev, {
+        "n_estimators": 6, "min_child_samples": 5, "n_jobs": 1,
+    })
+    xgb_pipe = tr.fit_pipeline("xgboost", xgb_params, cfg, X_dev, y_dev)
+    lgb_pipe = tr.fit_pipeline("lightgbm", lgb_params, cfg, X_dev, y_dev)
+
+    ensemble = tr.build_soft_voting_ensemble([("xgboost", xgb_pipe), ("lightgbm", lgb_pipe)], [0.6, 0.4], y_dev)
+    expected = 0.6 * xgb_pipe.predict_proba(X_hold)[:, 1] + 0.4 * lgb_pipe.predict_proba(X_hold)[:, 1]
+    np.testing.assert_allclose(ensemble.predict_proba(X_hold)[:, 1], expected, atol=1e-7)
+
+    model_file = tmp_path / "ensemble.joblib"
+    tr.save_joblib(ensemble, model_file)
+    reloaded = joblib.load(model_file)
+    np.testing.assert_allclose(reloaded.predict_proba(X_hold)[:, 1], expected, atol=1e-7)
+
+    names, ranked = tr.extract_feature_importances(reloaded)
+    assert len(names) == 4 and len(ranked) == 4
+    assert sum(item["importance"] for item in ranked) == pytest.approx(1.0)
+
+
+def test_run_ensemble_end_to_end_and_fallback(tmp_path, monkeypatch, synthetic_gold):
+    monkeypatch.setattr(tr, "PROJECT_ROOT", tmp_path)
+    cfg = load_config()
+    cfg["cross_validation"]["n_splits"] = 3
+    cfg["class_imbalance"]["compare_unweighted"] = False
+    cfg["models"]["logistic_regression"]["enabled"] = False
+    cfg["models"]["random_forest"]["enabled"] = False
+    cfg["models"]["xgboost"]["params"].update({"n_estimators": 6, "max_depth": 2, "min_child_weight": 2, "n_jobs": 1})
+    cfg["models"]["lightgbm"]["params"].update({"n_estimators": 6, "min_child_samples": 5, "n_jobs": 1})
+    cfg["tuning"]["search_space"]["xgboost"] = {"n_estimators": [6, 8]}
+    cfg["tuning"]["search_space"]["lightgbm"] = {"n_estimators": [6, 8]}
+    cfg["ensemble"]["weight_step"] = 0.25
+
+    data_file = tmp_path / cfg["data"]["train_path"]
+    data_file.parent.mkdir(parents=True, exist_ok=True)
+    synthetic_gold.to_parquet(data_file, index=False)
+
+    X_dev, X_hold, y_dev, _ = split_data(synthetic_gold, cfg)
+    model_path = tr.run_ensemble(X_dev, y_dev, cfg, data_file, pilot=False, n_trials=2, upload=False)
+    assert model_path == tmp_path / cfg["output"]["model_path"]
+    assert (tmp_path / "data/exports/ensemble_summary.csv").is_file()
+    assert (tmp_path / "data/exports/blend_weight_sweep.csv").is_file()
+    assert (tmp_path / "data/exports/ensemble_oof_predictions.parquet").is_file()
+
+    sweep = pd.read_csv(tmp_path / "data/exports/blend_weight_sweep.csv")
+    assert set(sweep["weight_xgboost"]) == {0.0, 0.25, 0.5, 0.75, 1.0}
+    ens_summary = pd.read_csv(tmp_path / "data/exports/ensemble_summary.csv")
+    for col in ("average_precision_mean", "precision_mean", "recall_mean", "f1_mean",
+                "tn_sum", "fp_sum", "fn_sum", "tp_sum", "elapsed_seconds_5fold", "tuning_total_seconds"):
+        assert col in ens_summary.columns
+    loaded = joblib.load(model_path)
+    probs = loaded.predict_proba(X_hold)[:, 1]
+    assert probs.shape == (len(X_hold),) and np.all((probs >= 0) & (probs <= 1))
+
+    # Kiểm nghiệm khi 2 mô hình bổ trợ nhau -> chọn trọng số pha trộn và đóng gói VotingClassifier
+    from sklearn.ensemble import VotingClassifier
+    pos_idx = np.where(y_dev.values == 1)[0]
+    neg_idx = np.where(y_dev.values == 0)[0]
+    p_xgb = np.where(y_dev.values == 1, 0.85, 0.15)
+    p_lgb = np.where(y_dev.values == 1, 0.85, 0.15)
+    p_xgb[pos_idx[0]] = 0.05   # XGBoost bỏ sót ca dương đầu tiên
+    p_lgb[pos_idx[1]] = 0.05   # LightGBM bỏ sót ca dương thứ hai
+    p_xgb[neg_idx[0]] = 0.90   # XGBoost báo nhầm ca âm đầu tiên
+    p_lgb[neg_idx[1]] = 0.90   # LightGBM báo nhầm ca âm thứ hai
+    folds = np.array([1 + (i % 3) for i in range(len(X_dev))])
+    comp_xgb = pd.DataFrame({"SK_ID_CURR": X_dev.index, "TARGET": y_dev.values, "fold": folds, "best_tuned": p_xgb})
+    comp_lgb = pd.DataFrame({"SK_ID_CURR": X_dev.index, "TARGET": y_dev.values, "fold": folds, "best_tuned": p_lgb})
+    comp_blend = tr.optimize_blend_weights(
+        [{"model": "xgboost", "oof_df": comp_xgb}, {"model": "lightgbm", "oof_df": comp_lgb}],
+        cfg,
+        step=0.25,
+    )
+    assert 0.0 < comp_blend["weights"]["xgboost"] < 1.0
+    from sklearn.metrics import roc_auc_score
+    assert comp_blend["oof_roc_auc"] > max(roc_auc_score(y_dev, p_xgb), roc_auc_score(y_dev, p_lgb))
+
+    # Khi monkeypatch tune_candidate trả về cặp bổ trợ, run_ensemble phải lưu VotingClassifier
+    def fake_tune_candidate(X_d, y_d, name, weighted, c, dp, splits, **kw):
+        df = comp_xgb if name == "xgboost" else comp_lgb
+        m, s, r, p = tr._score_oof_by_fold(df, "TARGET", "best_tuned", "roc_auc")
+        return {
+            "model": name, "weighted": weighted, "baseline_cv_score": m - 0.01,
+            "baseline_cv_std": s, "baseline_oof_roc_auc": r - 0.01, "baseline_oof_pr_auc": p - 0.01,
+            "selected_source": "tuned", "selected_cv_score": m, "selected_cv_std": s,
+            "oof_roc_auc": r, "oof_pr_auc": p, "tuned_cv_score": m,
+            "best_params": {"n_estimators": 6}, "oof_df": df, "tuning_df": pd.DataFrame([{"score_mean": m}]),
+        }
+
+    monkeypatch.setattr(tr, "tune_candidate", fake_tune_candidate)
+    ens_path = tr.run_ensemble(X_dev, y_dev, cfg, data_file, pilot=False, n_trials=1, upload=False)
+    ens_loaded = joblib.load(ens_path)
+    assert isinstance(ens_loaded, VotingClassifier)
+    ens_info = json.loads((tmp_path / cfg["output"]["feature_names_path"]).read_text(encoding="utf-8"))
+    assert ens_info["best_model"] == "ensemble_xgb_lgb"
+    assert ens_info["selected_source"] == "ensemble_blend"
+
+    # Fallback: khi thành viên thứ 2 không mang lại thông tin (hằng số 0.5), ưu tiên mô hình đơn w=1.0
+    oof_xgb = pd.DataFrame({
+        "SK_ID_CURR": X_dev.index,
+        "TARGET": y_dev.values,
+        "fold": folds,
+        "best_tuned": np.where(y_dev.values == 1, 0.9, 0.1),
+    })
+    oof_lgb = pd.DataFrame({
+        "SK_ID_CURR": X_dev.index,
+        "TARGET": y_dev.values,
+        "fold": folds,
+        "best_tuned": np.full(len(X_dev), 0.5),
+    })
+    blend = tr.optimize_blend_weights(
+        [{"model": "xgboost", "oof_df": oof_xgb}, {"model": "lightgbm", "oof_df": oof_lgb}],
+        cfg,
+        step=0.25,
+    )
+    assert blend["weights"]["xgboost"] == 1.0
+    assert blend["weights"]["lightgbm"] == 0.0
+

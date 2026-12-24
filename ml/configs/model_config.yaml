@@ -303,6 +303,16 @@ tuning:
       min_child_weight: [5, 10]
       colsample_bytree: [0.7, 0.8]
 
+#9.1 CẤU HÌNH KẾT HỢP MÔ HÌNH (ENSEMBLE LEARNING)
+ensemble:
+  enabled: true
+  method: weighted_blend # Soft voting / weighted blending trên xác suất OOF
+  members:
+    - xgboost
+    - lightgbm
+  weighted: false # Giữ unweighted (dùng ngưỡng chi phí T1, T2 ở Task 20 để xử lý mất cân bằng)
+  weight_step: 0.05 # Quét trọng số w in [0.00, 0.05, ..., 1.00] cho thành viên đầu
+
 #10 CẤU HÌNH LƯU KẾT QUẢ THỰC NGHIỆM
 output:
     model_path: models/best_model.joblib
