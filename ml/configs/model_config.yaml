@@ -259,6 +259,11 @@ evaluation:
   # Ngưỡng phân loại tham chiếu ban đầu khi chạy CV
   default_threshold: 0.5
 
+  # Bước 1: Tối ưu 1 ngưỡng đơn t* cho bài toán phân loại nhị phân (0/1) kiểu Kaggle trước khi phân 3 tầng
+  binary_threshold:
+    metric: f1 # Chỉ số tối ưu trên xác suất OOF ('f1' hoặc 'youden_j')
+    t_grid: [0.02, 0.90, 0.005] # [min, max, step] quét ngưỡng đơn t*
+
   # Sử dụng xác suất Out-of-Fold để tối ưu cặp ngưỡng (T1, T2) ở Task 20
   threshold_source: oof
 
@@ -267,6 +272,8 @@ evaluation:
     t1_grid: [0.03, 0.25, 0.005] # [min, max, step] cho ngưỡng duyệt tự động (p < T1)
     t2_grid: [0.15, 0.65, 0.01] # [min, max, step] cho ngưỡng từ chối tự động (p >= T2)
     min_tier_gap: 0.05 # Khoảng cách tối thiểu T2 - T1 cho vùng thẩm định thủ công (MANUAL_REVIEW)
+    max_manual_review_rate: null # Trần tỷ lệ hồ sơ vùng MANUAL_REVIEW (vd: 0.25); null = tối ưu thuần chi phí
+    sensitivity_manual_review_caps: [0.15, 0.20, 0.25, 0.30] # Các mốc công suất đối chứng ở threshold_sensitivity.csv
     costs:
       fn_default_loss: 10.0 # Chi phí duyệt nhầm 1 hồ sơ vỡ nợ ở vùng LOW_RISK
       fp_opportunity_loss: 1.0 # Chi phí từ chối nhầm 1 khách hàng tốt ở vùng HIGH_RISK
@@ -324,5 +331,11 @@ output:
     oof_predictions_path: data/exports/oof_predictions.parquet
 
     metrics_path: data/exports/evaluation_metrics.json
+
+    threshold_sensitivity_path: data/exports/threshold_sensitivity.csv
+
+    kaggle_submission_path: data/exports/kaggle_submission.csv
+
+    kaggle_submission_binary_path: data/exports/kaggle_submission_binary.csv
 
     feature_names_path: data/exports/feature_names.json
