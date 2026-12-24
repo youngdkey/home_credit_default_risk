@@ -1,10 +1,10 @@
-"""Bước B — Phân tích, đánh giá và trực quan hóa lựa chọn đặc trưng trên 80% Development.
+"""Phân tích, đánh giá và trực quan hóa lựa chọn đặc trưng trên 80% Development.
 
 - Chỉ thao tác trên 80% Development (X_dev, y_dev) từ split_data(..., full_gold='v2');
   khóa kín hoàn toàn 20% Hold-out và gold_test để tránh rò rỉ dữ liệu.
 - Tính chẩn đoán đơn biến (tỷ lệ thiếu, độ tập trung giá trị, Information Value - IV),
   ma trận tương quan cụm trùng lặp, Permutation Importance, SHAP và đối chứng Ablation.
-- Xuất bảng CSV vào data/exports/feature_selection/ và biểu đồ tiếng Việt vào docs/figures/.
+- Xuất bảng CSV vào data/exports/feature_selection/ và biểu đồ vào docs/figures/.
 """
 from __future__ import annotations
 

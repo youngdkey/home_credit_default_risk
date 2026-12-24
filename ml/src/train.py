@@ -1,5 +1,4 @@
-"""Task 19 — So sánh baseline 5-Fold CV, tuning Optuna, Ensemble XGB+LGB và lưu best_model.joblib.
-
+"""
 - Chia Gold theo hồ sơ (80% Development / 20% Hold-out Test) và khóa kín Hold-out.
 - Chạy 5-Fold Stratified CV cho các mô hình bật trong config với 2 chế độ trọng số.
 - Dùng Optuna (GridSampler) tinh chỉnh ứng viên (XGBoost & LightGBM) trên cùng 5-Fold CV.

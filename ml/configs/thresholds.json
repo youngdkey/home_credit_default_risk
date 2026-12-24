@@ -1,0 +1,197 @@
+{
+  "version": "1.0",
+  "source": "oof",
+  "policy_mode": "unconstrained_cost",
+  "max_manual_review_rate": null,
+  "t1": 0.065,
+  "t2": 0.28,
+  "min_tier_gap": 0.05,
+  "tiers": {
+    "LOW_RISK": {
+      "action": "AUTO_APPROVE",
+      "rule": "p < 0.065",
+      "min_prob_inclusive": 0.0,
+      "max_prob_exclusive": 0.065
+    },
+    "MEDIUM_RISK": {
+      "action": "MANUAL_REVIEW",
+      "rule": "0.065 <= p < 0.28",
+      "min_prob_inclusive": 0.065,
+      "max_prob_exclusive": 0.28
+    },
+    "HIGH_RISK": {
+      "action": "AUTO_REJECT",
+      "rule": "p >= 0.28",
+      "min_prob_inclusive": 0.28,
+      "max_prob_inclusive": 1.0
+    }
+  },
+  "costs": {
+    "fn_default_loss": 10.0,
+    "fp_opportunity_loss": 1.0,
+    "manual_review_cost": 0.7
+  },
+  "oof_summary": {
+    "t1": 0.065,
+    "t2": 0.28,
+    "tier_gap": 0.215,
+    "n_total": 246008,
+    "n_positive": 19860,
+    "overall_default_rate": 0.08072908198107379,
+    "low_risk": {
+      "action": "AUTO_APPROVE",
+      "count": 151697,
+      "rate": 0.6166344183928978,
+      "defaults": 4512,
+      "non_defaults": 147185,
+      "default_rate": 0.029743501849080735,
+      "auto_approve_accuracy": 0.9702564981509193
+    },
+    "medium_risk": {
+      "action": "MANUAL_REVIEW",
+      "count": 83495,
+      "rate": 0.3393995317225456,
+      "defaults": 11206,
+      "non_defaults": 72289,
+      "default_rate": 0.13421162943888856
+    },
+    "high_risk": {
+      "action": "AUTO_REJECT",
+      "count": 10816,
+      "rate": 0.0439660498845566,
+      "defaults": 4142,
+      "non_defaults": 6674,
+      "default_rate": 0.38295118343195267
+    },
+    "fn_cost": 45120.0,
+    "manual_cost": 58446.49999999999,
+    "fp_cost": 6674.0,
+    "total_cost": 110240.5,
+    "avg_cost_per_app": 0.4481175408929791,
+    "default_capture_med_high": 0.7728096676737161,
+    "default_capture_high_only": 0.20855991943605237
+  },
+  "oof_baselines": {
+    "default_2tier": {
+      "t1": 0.5,
+      "t2": 0.5,
+      "tier_gap": 0.0,
+      "n_total": 246008,
+      "n_positive": 19860,
+      "overall_default_rate": 0.08072908198107379,
+      "low_risk": {
+        "action": "AUTO_APPROVE",
+        "count": 244595,
+        "rate": 0.9942562843484765,
+        "defaults": 19053,
+        "non_defaults": 225542,
+        "default_rate": 0.07789611398434146,
+        "auto_approve_accuracy": 0.9221038860156585
+      },
+      "medium_risk": {
+        "action": "MANUAL_REVIEW",
+        "count": 0,
+        "rate": 0.0,
+        "defaults": 0,
+        "non_defaults": 0,
+        "default_rate": 0.0
+      },
+      "high_risk": {
+        "action": "AUTO_REJECT",
+        "count": 1413,
+        "rate": 0.005743715651523528,
+        "defaults": 807,
+        "non_defaults": 606,
+        "default_rate": 0.5711252653927813
+      },
+      "fn_cost": 190530.0,
+      "manual_cost": 0.0,
+      "fp_cost": 606.0,
+      "total_cost": 191136.0,
+      "avg_cost_per_app": 0.7769503430782739,
+      "default_capture_med_high": 0.04063444108761329,
+      "default_capture_high_only": 0.04063444108761329
+    },
+    "optimal_2tier": {
+      "t1": 0.085,
+      "t2": 0.085,
+      "tier_gap": 0.0,
+      "n_total": 246008,
+      "n_positive": 19860,
+      "overall_default_rate": 0.08072908198107379,
+      "low_risk": {
+        "action": "AUTO_APPROVE",
+        "count": 173280,
+        "rate": 0.7043673376475562,
+        "defaults": 6209,
+        "non_defaults": 167071,
+        "default_rate": 0.03583217913204063,
+        "auto_approve_accuracy": 0.9641678208679594
+      },
+      "medium_risk": {
+        "action": "MANUAL_REVIEW",
+        "count": 0,
+        "rate": 0.0,
+        "defaults": 0,
+        "non_defaults": 0,
+        "default_rate": 0.0
+      },
+      "high_risk": {
+        "action": "AUTO_REJECT",
+        "count": 72728,
+        "rate": 0.29563266235244384,
+        "defaults": 13651,
+        "non_defaults": 59077,
+        "default_rate": 0.18769937300626993
+      },
+      "fn_cost": 62090.0,
+      "manual_cost": 0.0,
+      "fp_cost": 59077.0,
+      "total_cost": 121167.0,
+      "avg_cost_per_app": 0.4925327631621736,
+      "default_capture_med_high": 0.687361530715005,
+      "default_capture_high_only": 0.687361530715005
+    }
+  },
+  "model_metadata": {
+    "best_model": "ensemble_xgb_lgb",
+    "cv_run_id": "01eaf697eeb19d06b67f",
+    "selected_source": "ensemble_blend",
+    "ensemble_weights": {
+      "xgboost": 0.6,
+      "lightgbm": 0.4
+    },
+    "oof_roc_auc": 0.7851574702899781,
+    "oof_pr_auc": 0.2758482280938538,
+    "n_features": 132
+  },
+  "binary_threshold": {
+    "t": 0.165,
+    "metric": "f1",
+    "rule": "TARGET = 1 if p >= 0.165 else 0",
+    "oof_summary": {
+      "threshold": 0.165,
+      "n_samples": 246008,
+      "n_positive": 19860,
+      "positive_rate": 0.08072908198107379,
+      "predicted_positive_count": 30652,
+      "predicted_positive_rate": 0.12459757406263211,
+      "roc_auc": 0.7851574702899781,
+      "average_precision": 0.2758482280938538,
+      "accuracy": 0.8633621670839973,
+      "balanced_accuracy": 0.6636244636986204,
+      "specificity": 0.9018209314254382,
+      "youden_j": 0.32724892739724076,
+      "precision": 0.2756426986819783,
+      "recall": 0.42542799597180264,
+      "f1": 0.33453436807095344,
+      "confusion_matrix": {
+        "tn": 203945,
+        "fp": 22203,
+        "fn": 11411,
+        "tp": 8449
+      },
+      "selection_metric": "f1"
+    }
+  }
+}
