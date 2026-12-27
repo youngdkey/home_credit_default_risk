@@ -1,0 +1,24 @@
+services:
+  api:
+    build:
+      context: .
+    # Both model backends are installed from requirements.txt.
+    # Đọc .env bằng python-dotenv từ volume chỉ đọc, tránh đưa DSN vào cấu hình image.
+    environment:
+      DATABASE_HOST_OVERRIDE: host.docker.internal
+      DEMO_MODE: ${DEMO_MODE:-0}
+      MODEL_PATH: /app/models/best_model.joblib
+      THRESHOLDS_PATH: /app/ml/configs/thresholds.json
+    ports:
+      - "127.0.0.1:${API_PORT:-8010}:8000"
+    volumes:
+      - ./.env:/app/.env:ro
+      - ./models:/app/models:ro
+      - ./ml/configs:/app/ml/configs:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
