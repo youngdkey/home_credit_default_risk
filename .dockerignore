@@ -1,0 +1,11 @@
+**
+!Dockerfile
+!requirements.txt
+!api/
+!api/*.py
+!ml/
+!ml/src/
+!ml/src/*.py
+!src/
+!src/utils/
+!src/utils/storage.py
