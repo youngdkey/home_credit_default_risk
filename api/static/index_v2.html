@@ -425,6 +425,9 @@
     .kpi-top { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
     .kpi-body { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
     .kpi-val { font-size: 27px; font-weight: 650; line-height: 1.08; letter-spacing: -.03em; }
+    .kpi-val small { font-size: 11.5px; letter-spacing: 0; color: var(--muted); }
+    .tile-mint .kpi-visual { flex-shrink: 1; min-width: 0; }
+    .tile-mint .kpi-visual svg { max-width: 100%; }
     .kpi-visual { width: 80px; height: 42px; display: flex; align-items: flex-end; justify-content: flex-end; flex: none; }
 
     /* Mini Bars inside Sky Tile */
@@ -1221,6 +1224,16 @@
       .pill-nav { grid-column: 1 / -1; justify-self: stretch; justify-content: center; order: 3; }
       main { padding: 8px 16px 96px; }
     }
+    @media (max-width: 570px) {
+      .hatched-plot { height: 256px; padding-left: 32px; padding-bottom: 56px; }
+      .y-grid { bottom: 56px; }
+      .y-line { padding-left: 32px; }
+      .y-line span { width: 29px; font-size: 10px; }
+      .caps-grid { gap: 2px; }
+      .cap-lbl { left: auto; right: 50%; bottom: auto; top: calc(100% + 4px); transform-origin: right center; transform: rotate(-42deg); font-size: 10px; overflow: visible; }
+      .cap-top-val { left: 50%; right: auto; transform: translateX(-50%) rotate(-42deg); transform-origin: center bottom; font-size: 10px; white-space: nowrap; }
+      .cap-track { width: min(32px, 62%); }
+    }
     @media (max-width: 640px) {
       .kpi-grid, .policy-kpis, .form-grid, .samples-grid, .ens-row, .snap-grid, .donut-layout { grid-template-columns: minmax(0, 1fr); }
       .donut-svg-wrap { margin: 0 auto; }
@@ -1319,13 +1332,13 @@
 
           <article class="tile tile-mint">
             <div class="kpi-top">
-              ROC-AUC Hold-out
-              <span class="info-dot" title="Đánh giá 1 lần trên 61.503 hồ sơ Hold-out độc lập. PR-AUC đạt 0,2874."><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></span>
+              ROC-AUC Kaggle
+              <span class="info-dot" title="Điểm Public và Private của bài nộp kaggle_submission.csv trên Kaggle."><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></span>
             </div>
             <div class="kpi-body">
               <div>
-                <p class="kpi-val" id="ov-roc">0,7870</p>
-                <span class="delta" style="margin-top:8px" id="ov-pr-pill">PR 0,2874</span>
+                <p class="kpi-val"><span id="ov-roc">—</span> <small>Public</small></p>
+                <span class="delta" style="margin-top:8px" id="ov-kaggle-private">Private —</span>
               </div>
               <div class="kpi-visual" aria-hidden="true">
                 <svg viewBox="0 0 80 38" width="80" height="38" style="overflow:visible">
@@ -1413,7 +1426,7 @@
           <div class="pane-head">
             <h2>
               So sánh mô hình
-              <span class="info-dot" title="5-Fold Stratified CV (246.008 hồ sơ) và Ensemble đánh giá trên Hold-out (61.503 hồ sơ)."><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></span>
+              <span class="info-dot" title="5-Fold Stratified CV (246.008 hồ sơ) và Hold-out (61.503 hồ sơ). Cột Kaggle dùng ROC-AUC Public trên tập kiểm tra của cuộc thi."><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></span>
             </h2>
             <div class="seg" role="tablist">
               <button class="active" data-metric="roc_auc">ROC-AUC</button>
@@ -1738,6 +1751,8 @@
 "use strict";
 
 const PALETTES = ["pastel", "ocean", "sage", "mono"];
+// Recorded leaderboard scores for kaggle_submission.csv, independent of local evaluation.
+const KAGGLE_ROC = { public: 0.78524, private: 0.78326 };
 const PALETTE_LABEL = { pastel: "Pastel", ocean: "Ocean", sage: "Sage", mono: "Mono" };
 const TAB_TITLES = { "tab-overview": "Tổng quan", "tab-policy": "Chính sách 3 tầng", "tab-assess": "Thẩm định" };
 
@@ -2318,18 +2333,12 @@ function renderOverview() {
   if (!ov) return;
   const ds = ov.dataset || {};
   const hold = ov.evaluation_metrics?.holdout_test || {};
-  const holdCls = hold.classification || {};
   const hold3 = hold.selected_3tier;
   const hold2 = hold.optimal_2tier;
   const hold05 = hold.default_2tier;
 
   if (ds.total_train) document.getElementById("ov-train").textContent = fmtNum(ds.total_train);
   document.getElementById("ov-dr-pill").textContent = `${fmtPct(ds.default_rate ?? 0.0807, 2)} vỡ nợ`;
-
-  if (holdCls.roc_auc != null) {
-    document.getElementById("ov-roc").textContent = fmtNum(holdCls.roc_auc, 4);
-    document.getElementById("ov-pr-pill").textContent = `PR ${fmtNum(holdCls.average_precision, 4)}`;
-  }
 
   if (hold3 && hold2 && hold05) {
     const acc = hold3.low_risk.auto_approve_accuracy;
@@ -2371,9 +2380,19 @@ function renderBenchmarks() {
     });
   }
   const metric = state.activeMetric;
+  if (metric === "roc_auc") {
+    rows.push({
+      label: "Kaggle",
+      fullName: "Kaggle · ROC-AUC",
+      stage: "Public",
+      roc_auc: KAGGLE_ROC.public,
+      private_auc: KAGGLE_ROC.private,
+    });
+  }
   const minY = metric === "roc_auc" ? 0.74 : 0.22;
   const maxY = metric === "roc_auc" ? 0.80 : 0.30;
-  const activeIdx = state.activeBenchIdx >= 0 ? state.activeBenchIdx : rows.length - 1;
+  const activeIdx = state.activeBenchIdx >= 0 && state.activeBenchIdx < rows.length
+    ? state.activeBenchIdx : rows.length - 1;
 
   const yTicks = [maxY, minY + (maxY - minY) * 0.66, minY + (maxY - minY) * 0.33, minY];
   document.getElementById("bench-ygrid").innerHTML = yTicks.map(v =>
@@ -2391,22 +2410,25 @@ function renderBenchmarks() {
         <div class="cap-track">
           <div class="cap-bar" style="height:${h.toFixed(1)}%"></div>
         </div>
-        <span class="cap-top-val" style="bottom:calc(${h.toFixed(1)}% + 6px)">${fmtNum(val, 4)}</span>
+        <span class="cap-top-val" style="bottom:calc(${h.toFixed(1)}% + 6px)">${fmtNum(val, r.private_auc != null ? 5 : 4)}</span>
         <span class="cap-lbl">${esc(short)}</span>
       </div>`;
   }).join("");
 
   const plot = document.getElementById("bench-plot");
   const tip = document.getElementById("bench-tip");
+  tip.style.opacity = "0";
   caps.querySelectorAll(".cap-col").forEach(col => {
     col.addEventListener("mouseenter", () => {
       const idx = Number(col.dataset.idx);
       const r = rows[idx];
       caps.querySelectorAll(".cap-col").forEach((c, j) => c.classList.toggle("active", j === idx));
-      tip.innerHTML = `<b>${esc(r.fullName)}</b><br>${esc(r.stage)} · ${metric === "roc_auc" ? "ROC-AUC" : "PR-AUC"}: <b>${fmtNum(r[metric], 4)}</b>`;
+      tip.innerHTML = r.private_auc != null
+        ? `<b>${esc(r.fullName)}</b><br>Public <b>${fmtNum(r.roc_auc, 5)}</b> · Private <b>${fmtNum(r.private_auc, 5)}</b>`
+        : `<b>${esc(r.fullName)}</b><br>${esc(r.stage)} · ${metric === "roc_auc" ? "ROC-AUC" : "PR-AUC"}: <b>${fmtNum(r[metric], 4)}</b>`;
       const cr = col.getBoundingClientRect();
       const pr = plot.getBoundingClientRect();
-      tip.style.left = Math.min(pr.width - 210, Math.max(44, cr.left - pr.left + cr.width / 2 - 80)) + "px";
+      tip.style.left = Math.max(0, Math.min(pr.width - tip.offsetWidth, cr.left - pr.left + (cr.width - tip.offsetWidth) / 2)) + "px";
       tip.style.top = "6px";
       tip.style.opacity = "1";
     });
@@ -3289,6 +3311,8 @@ window.addEventListener("resize", movePillIndicator);
 
 /* ---------- Init ---------- */
 (async function init() {
+  document.getElementById("ov-roc").textContent = fmtNum(KAGGLE_ROC.public, 5);
+  document.getElementById("ov-kaggle-private").textContent = `Private ${fmtNum(KAGGLE_ROC.private, 5)}`;
   movePillIndicator();
   try {
     const [pRes, oRes] = await Promise.all([fetch("/policy/sensitivity"), fetch("/model/overview")]);
