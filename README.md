@@ -152,13 +152,13 @@ Chấm điểm 1 lần trên 20% Hold-out Test → Phân tích SHAP & phục v�
 
 ### 5.1. Dữ liệu
 
-Gold Train có **307.511** hồ sơ (tỷ lệ vỡ nợ ~8,07%), tổng **187** đặc trưng và rút gọn còn **132** đặc trưng (`Pruned-132`) sau chọn lọc.
+Sau khi làm sạch và tổng hợp từ 8 bảng, tập Train có **307.511** hồ sơ (tỷ lệ vỡ nợ ~8,07%), tổng **187** đặc trưng và rút gọn còn **132** đặc trưng (`Pruned-132`) sau chọn lọc.
 
 | Tập dữ liệu | Tổng số mẫu | Vỡ nợ (`TARGET = 1`) | Tỷ lệ vỡ nợ |
 |---|---:|---:|---:|
 | Development (80%, 5-Fold CV) | 246.008 | 19.860 | 8,07% |
 | Hold-out Test (20%) | 61.503 | 4.965 | 8,07% |
-| Gold Test (không nhãn) | 48.744 | — | — |
+| Test Kaggle *(ẩn nhãn)* | 48.744 | — | — |
 
 ### 5.2. Kết quả 5-Fold CV, Tuning & Ensemble trên Development
 
@@ -179,3 +179,16 @@ Trên Hold-out Test, mô hình Ensemble đạt **ROC-AUC = 0,78699**, **PR-AUC =
 | Ngưỡng mặc định (`t = 0,5`) | 99,38% / 0% / 0,62% | 7,76% / — / 58,27% | 47.589,0 |
 | 2 tầng tối ưu (`t = 0,085`) | 70,75% / 0% / 29,25% | 3,56% / — / 18,99% | 30.064,0 |
 | **3 tầng (`T1 = 0,065; T2 = 0,28`)** | **61,84% / 33,76% / 4,40%** | **2,99% / 13,26% / 39,62%** | **27.557,4** *(-8,34% vs 2 tầng)* |
+
+### 5.4. Kiểm chứng nộp Kaggle (48.744 hồ sơ Test)
+
+Khi nộp dự đoán xác suất của mô hình Ensemble lên hệ thống chấm điểm Kaggle Home Credit Default Risk:
+
+| Mốc đánh giá | Số hồ sơ | ROC-AUC |
+|---|---:|---:|
+| 5-Fold OOF (Development) | 246.008 | 0,78516 |
+| Hold-out Test nội bộ (20%) | 61.503 | 0,78699 |
+| **Kaggle Public Leaderboard** | **48.744** *(subset)* | **0,78524** |
+| **Kaggle Private Leaderboard** | **48.744** *(subset)* | **0,78326** |
+
+Mức chênh lệch giữa OOF (`0,78516`), Public (`0,78524`) và Private (`0,78326`) rất nhỏ, xác nhận mô hình tổng quát hóa ổn định trên dữ liệu ẩn.
