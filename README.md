@@ -152,13 +152,13 @@ Chấm điểm 1 lần trên 20% Hold-out Test → Phân tích SHAP & phục v�
 
 ### 5.1. Dữ liệu
 
-Sau khi làm sạch và tổng hợp từ 8 bảng, tập Train có **307.511** hồ sơ (tỷ lệ vỡ nợ ~8,07%), tổng **187** đặc trưng và rút gọn còn **132** đặc trưng (`Pruned-132`) sau chọn lọc.
+Gold Train có **307.511** hồ sơ (tỷ lệ vỡ nợ ~8,07%), tổng **187** đặc trưng và rút gọn còn **132** đặc trưng (`Pruned-132`) sau chọn lọc.
 
 | Tập dữ liệu | Tổng số mẫu | Vỡ nợ (`TARGET = 1`) | Tỷ lệ vỡ nợ |
 |---|---:|---:|---:|
 | Development (80%, 5-Fold CV) | 246.008 | 19.860 | 8,07% |
 | Hold-out Test (20%) | 61.503 | 4.965 | 8,07% |
-| Test Kaggle *(ẩn nhãn)* | 48.744 | — | — |
+| Gold Test (không nhãn) | 48.744 | — | — |
 
 ### 5.2. Kết quả 5-Fold CV, Tuning & Ensemble trên Development
 
