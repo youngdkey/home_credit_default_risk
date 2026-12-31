@@ -108,14 +108,25 @@ python -m ml.src.evaluate
 
 Có thể giới hạn công suất thẩm định thủ công khi tối ưu ngưỡng bằng `python -m ml.src.evaluate --max-manual-rate 0.25`.
 
-**3) Nạp PostgreSQL, bật API & Live Demo:**
+**3) Nạp PostgreSQL và chạy Web Demo V2**
+
+Chỉ chạy lệnh sau trong môi trường `.venv` khi đã có Gold Test và bảng tra cứu PostgreSQL chưa có dữ liệu. Nếu bảng đã có dữ liệu, bỏ qua bước nạp.
 
 ```powershell
 python -m api.database
-Start-Process "http://127.0.0.1:8000/"; python -m uvicorn api.main:app --reload
 ```
 
-- Web Demo tương tác (Thanh trượt công suất, Tra cứu + What-if, Tạo hồ sơ mới + SHAP): `http://127.0.0.1:8000/`
+**Chạy lại Web Demo** khi đã có `.venv`, `.env`, mô hình và dữ liệu. Mở PowerShell tại thư mục gốc dự án, bảo đảm PostgreSQL đang chạy rồi thực hiện hai lệnh sau.
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m uvicorn api.main:app --reload
+```
+
+Khi thấy `Application startup complete`, mở [Web Demo V2](http://127.0.0.1:8000/v2). Giữ cửa sổ PowerShell mở trong lúc sử dụng và nhấn `Ctrl+C` để dừng. Nếu máy chủ đã chạy, chỉ cần mở lại đường dẫn.
+
+- Web Demo V2 (thanh trượt công suất, tra cứu, What-if, tạo hồ sơ mới và SHAP): `http://127.0.0.1:8000/v2`
+- Web Demo phiên bản đầu: `http://127.0.0.1:8000/`
 - Tài liệu API Swagger: `http://127.0.0.1:8000/docs`
 - Chạy chế độ Demo nhẹ không cần mô hình nặng/R2: đặt `$env:DEMO_MODE="1"` trước khi chạy `uvicorn` hoặc khởi chạy qua Docker:
 

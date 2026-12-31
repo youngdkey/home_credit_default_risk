@@ -11,6 +11,7 @@ import logging
 import math
 import os
 from contextlib import asynccontextmanager, closing
+from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -146,15 +147,30 @@ def _is_db_ready(engine) -> bool:
         return False
 
 
-def _lookup_from_gold_parquet(customer_id: int) -> dict[str, Any] | None:
+def _get_gold_test_path() -> Path | None:
     if os.getenv("DEMO_MODE") == "1":
         return None
     exports_dir = db.ROOT / os.getenv("EXPORTS_DIR", "data/exports")
     gold_test_path = exports_dir / "gold" / "gold_test.parquet"
     if not gold_test_path.is_file():
         gold_test_path = exports_dir / "gold_test.parquet"
-    if not gold_test_path.is_file():
+    return gold_test_path if gold_test_path.is_file() else None
+
+
+def _lookup_from_gold_parquet(customer_id: int) -> dict[str, Any] | None:
+    gold_test_path = _get_gold_test_path()
+    if gold_test_path is None:
         return None
+    stat = gold_test_path.stat()
+    row = _read_gold_row(gold_test_path, stat.st_mtime_ns, stat.st_size, customer_id)
+    return row.copy() if row is not None else None
+
+
+@lru_cache(maxsize=32)
+def _read_gold_row(
+    gold_test_path: Path, modified_ns: int, size: int, customer_id: int
+) -> dict[str, Any] | None:
+    """Chỉ giữ một số dòng Parquet trong RAM, đổi khóa khi tệp được cập nhật."""
     import pyarrow.parquet as pq
 
     table = pq.read_table(gold_test_path, filters=[("SK_ID_CURR", "=", int(customer_id))])
@@ -164,6 +180,16 @@ def _lookup_from_gold_parquet(customer_id: int) -> dict[str, Any] | None:
     row.pop("SK_ID_CURR", None)
     row.pop("TARGET", None)
     return row
+
+
+def _load_json_if_exists(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except Exception as exc:  # pragma: no cover
+        logger.warning("Không đọc được %s (%s).", path.name, type(exc).__name__)
+        return None
 
 
 def _lookup_for_explain_or_whatif(request: Request, customer_id: int) -> dict[str, Any]:
@@ -228,6 +254,59 @@ def demo_ui():
     return HTMLResponse(index_path.read_text(encoding="utf-8"))
 
 
+@app.get("/v2", response_class=HTMLResponse, include_in_schema=False)
+def demo_ui_v2():
+    index_path = STATIC_DIR / "index_v2.html"
+    if not index_path.is_file():
+        raise HTTPException(404, "Chưa có giao diện Demo v2.")
+    return HTMLResponse(index_path.read_text(encoding="utf-8"))
+
+
+@app.get("/model/overview")
+def get_model_overview(request: Request):
+    predictor = getattr(request.app.state, "predictor", None)
+    engine = getattr(request.app.state, "engine", None)
+    db_ok = _is_db_ready(engine)
+    parquet_ok = _get_gold_test_path() is not None
+    lookup_source = "postgres" if db_ok else ("gold_parquet" if parquet_ok else None)
+
+    exports_dir = db.ROOT / os.getenv("EXPORTS_DIR", "data/exports")
+    eval_metrics = _load_json_if_exists(exports_dir / "evaluation_metrics.json") or _load_json_if_exists(
+        exports_dir / "evaluation" / "evaluation_metrics.json"
+    )
+    thresholds = _load_json_if_exists(db.ROOT / os.getenv("THRESHOLDS_PATH", "ml/configs/thresholds.json"))
+
+    # Số liệu đối chứng 5-Fold CV từ README.md (khi không có cv_results.csv cục bộ).
+    cv_benchmarks = [
+        {"name": "Logistic Regression", "stage": "Baseline", "roc_auc": 0.7680, "pr_auc": 0.2524},
+        {"name": "Random Forest", "stage": "Weighted", "roc_auc": 0.7628, "pr_auc": 0.2438},
+        {"name": "LightGBM", "stage": "Tuned (Optuna)", "roc_auc": 0.7826, "pr_auc": 0.2718, "baseline_roc_auc": 0.7812, "baseline_pr_auc": 0.2711},
+        {"name": "XGBoost", "stage": "Tuned (Optuna)", "roc_auc": 0.7841, "pr_auc": 0.2751, "baseline_roc_auc": 0.7832, "baseline_pr_auc": 0.2732},
+        {"name": "Ensemble (0,6 XGB + 0,4 LGB)", "stage": "5-Fold CV", "roc_auc": 0.7852, "pr_auc": 0.2763, "highlight": True},
+    ]
+
+    return {
+        "model_source": predictor.source if predictor else None,
+        "db_connected": db_ok,
+        "parquet_fallback": parquet_ok,
+        "lookup_source": lookup_source,
+        "dataset": {
+            "total_train": 307511,
+            "total_test": 48744,
+            "raw_tables": 8,
+            "raw_rows_approx": "56,2 triệu",
+            "gold_features": 187,
+            "pruned_features": 132,
+            "default_rate": 0.080729,
+            "dev_samples": 246008,
+            "holdout_samples": 61503,
+        },
+        "cv_benchmarks": cv_benchmarks,
+        "evaluation_metrics": eval_metrics,
+        "thresholds": thresholds,
+    }
+
+
 @app.get("/health")
 def health(request: Request):
     engine, _ = resources(request)
@@ -252,13 +331,17 @@ def get_policy_sensitivity(request: Request):
     if policy is None:
         raise HTTPException(404, "Chưa có policy_sensitivity.json. Hãy chạy ml/src/evaluate.py.")
     engine = getattr(request.app.state, "engine", None)
+    db_ok = _is_db_ready(engine)
+    parquet_ok = _get_gold_test_path() is not None
     return {
         **policy,
         "active_thresholds": {
             "t1": predictor.t1 if predictor else policy["baselines"]["unconstrained_3tier"]["t1"],
             "t2": predictor.t2 if predictor else policy["baselines"]["unconstrained_3tier"]["t2"],
         },
-        "db_connected": _is_db_ready(engine),
+        "db_connected": db_ok,
+        "parquet_fallback": parquet_ok,
+        "lookup_source": "postgres" if db_ok else ("gold_parquet" if parquet_ok else None),
         "model_source": predictor.source if predictor else None,
     }
 
