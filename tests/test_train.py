@@ -108,7 +108,7 @@ def test_selected_pipeline_and_oof_follow_current_feature_baseline(
     assert info["n_features"] == 3
     loaded = joblib.load(model_path)
     assert loaded[-1].n_estimators == (3 if source == "tuned" else 2)
-    oof = pd.read_parquet(tmp_path / "data/exports/tuned_oof_predictions.parquet").set_index("SK_ID_CURR")
+    oof = pd.read_parquet(tmp_path / "data/exports/training/tuned_oof_predictions.parquet").set_index("SK_ID_CURR")
     pd.testing.assert_series_equal(oof.loc[y.index, "TARGET"], y)
     assert (oof["best_tuned"] == (0.55 if source == "tuned" else 0.45)).all()
 
@@ -147,7 +147,7 @@ def test_cv_and_tuning_end_to_end(tmp_path, monkeypatch, synthetic_gold):
     assert feat_info["n_features"] == 4
     assert len(feat_info["feature_importances"]) == 4
 
-    tuned_oof = pd.read_parquet(tmp_path / "data/exports/tuned_oof_predictions.parquet")
+    tuned_oof = pd.read_parquet(tmp_path / "data/exports/training/tuned_oof_predictions.parquet")
     assert len(tuned_oof) == len(X_dev) and np.isfinite(tuned_oof["best_tuned"]).all()
 
     loaded = joblib.load(model_path)
@@ -201,13 +201,13 @@ def test_run_ensemble_end_to_end_and_fallback(tmp_path, monkeypatch, synthetic_g
     X_dev, X_hold, y_dev, _ = split_data(synthetic_gold, cfg)
     model_path = tr.run_ensemble(X_dev, y_dev, cfg, data_file, pilot=False, n_trials=2, upload=False)
     assert model_path == tmp_path / cfg["output"]["model_path"]
-    assert (tmp_path / "data/exports/ensemble_summary.csv").is_file()
-    assert (tmp_path / "data/exports/blend_weight_sweep.csv").is_file()
-    assert (tmp_path / "data/exports/ensemble_oof_predictions.parquet").is_file()
+    assert (tmp_path / "data/exports/training/ensemble_summary.csv").is_file()
+    assert (tmp_path / "data/exports/training/blend_weight_sweep.csv").is_file()
+    assert (tmp_path / "data/exports/training/ensemble_oof_predictions.parquet").is_file()
 
-    sweep = pd.read_csv(tmp_path / "data/exports/blend_weight_sweep.csv")
+    sweep = pd.read_csv(tmp_path / "data/exports/training/blend_weight_sweep.csv")
     assert set(sweep["weight_xgboost"]) == {0.0, 0.25, 0.5, 0.75, 1.0}
-    ens_summary = pd.read_csv(tmp_path / "data/exports/ensemble_summary.csv")
+    ens_summary = pd.read_csv(tmp_path / "data/exports/training/ensemble_summary.csv")
     for col in ("average_precision_mean", "precision_mean", "recall_mean", "f1_mean",
                 "tn_sum", "fp_sum", "fn_sum", "tp_sum", "elapsed_seconds_5fold", "tuning_total_seconds"):
         assert col in ens_summary.columns

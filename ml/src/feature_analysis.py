@@ -4,7 +4,7 @@
   khóa kín hoàn toàn 20% Hold-out và gold_test để tránh rò rỉ dữ liệu.
 - Tính chẩn đoán đơn biến (tỷ lệ thiếu, độ tập trung giá trị, Information Value - IV),
   ma trận tương quan cụm trùng lặp, Permutation Importance, SHAP và đối chứng Ablation.
-- Xuất bảng CSV vào data/exports/feature_selection/ và biểu đồ vào docs/figures/.
+- Xuất bảng CSV vào data/exports/feature_selection/ và biểu đồ vào data/exports/figures/.
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ from src.utils.storage import PROJECT_ROOT, download_from_r2
 
 
 DEFAULT_TABLES_DIR = PROJECT_ROOT / "data" / "exports" / "feature_selection"
-DEFAULT_FIGURES_DIR = PROJECT_ROOT / "docs" / "figures"
+DEFAULT_FIGURES_DIR = PROJECT_ROOT / "data" / "exports" / "figures"
 
 
 def configure_vietnamese_plot_style() -> None:

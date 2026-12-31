@@ -351,6 +351,231 @@ def build_sensitivity_table(y_true, y_prob, config, *, grid_df=None, sorted_inde
     return pd.DataFrame(rows)
 
 
+def build_fine_capacity_curve(
+    y_true,
+    y_prob,
+    config,
+    *,
+    grid_df=None,
+    sorted_index=None,
+    cap_percents=range(5, 36),
+):
+    """Sinh đường cong biến thiên (T1, T2) và chi phí theo trần công suất MANUAL_REVIEW mịn (5%–35%)."""
+    costs = _extract_costs(config)
+    index = sorted_index or _SortedCostIndex(y_true, y_prob)
+    grid = grid_df if grid_df is not None else scan_three_tier_grid(y_true, y_prob, config, sorted_index=index)
+
+    default_t = float(config["evaluation"]["default_threshold"])
+    default_2tier = summarize_tier_policy(y_true, y_prob, default_t, default_t, costs)
+    optimal_2tier = optimize_two_tier_threshold(y_true, y_prob, config, sorted_index=index)
+    base_2tier_cost = optimal_2tier["total_cost"]
+    base_05_cost = default_2tier["total_cost"]
+
+    def _entry(cap_pct, cap_val, policy):
+        save_2tier = base_2tier_cost - policy["total_cost"]
+        save_05 = base_05_cost - policy["total_cost"]
+        return {
+            "cap_pct": cap_pct,
+            "max_manual_review_cap": cap_val,
+            "t1": float(policy["t1"]),
+            "t2": float(policy["t2"]),
+            "tier_gap": float(policy["tier_gap"]),
+            "low_rate": float(policy["low_risk"]["rate"]),
+            "medium_rate": float(policy["medium_risk"]["rate"]),
+            "high_rate": float(policy["high_risk"]["rate"]),
+            "low_default_rate": float(policy["low_risk"]["default_rate"]),
+            "medium_default_rate": float(policy["medium_risk"]["default_rate"]),
+            "high_default_rate": float(policy["high_risk"]["default_rate"]),
+            "auto_approve_accuracy": float(policy["low_risk"]["auto_approve_accuracy"]),
+            "default_capture_med_high": float(policy["default_capture_med_high"]),
+            "default_capture_high_only": float(policy["default_capture_high_only"]),
+            "total_cost": float(policy["total_cost"]),
+            "avg_cost_per_app": float(policy["avg_cost_per_app"]),
+            "cost_saving_vs_opt_2tier_pct": float(save_2tier / base_2tier_cost * 100.0) if base_2tier_cost > 0 else 0.0,
+            "cost_saving_vs_default_05_pct": float(save_05 / base_05_cost * 100.0) if base_05_cost > 0 else 0.0,
+        }
+
+    curve = []
+    for pct in cap_percents:
+        cap = round(float(pct) / 100.0, 4)
+        matched = select_best_pair_from_grid(grid, max_manual_review_rate=cap)
+        if matched is None:
+            continue
+        policy = summarize_tier_policy(y_true, y_prob, matched["t1"], matched["t2"], costs)
+        curve.append(_entry(int(pct), cap, policy))
+
+    unconstrained_row = select_best_pair_from_grid(grid, max_manual_review_rate=None)
+    unconstrained_policy = summarize_tier_policy(
+        y_true, y_prob, unconstrained_row["t1"], unconstrained_row["t2"], costs
+    )
+    unconstrained_entry = _entry(None, None, unconstrained_policy)
+
+    return {
+        "n_oof_samples": int(len(y_true)),
+        "costs": costs,
+        "baselines": {
+            "default_2tier_05": {
+                "t1": float(default_t),
+                "t2": float(default_t),
+                "total_cost": float(default_2tier["total_cost"]),
+                "avg_cost_per_app": float(default_2tier["avg_cost_per_app"]),
+                "default_capture_high_only": float(default_2tier["default_capture_high_only"]),
+            },
+            "optimal_2tier": {
+                "t1": float(optimal_2tier["t1"]),
+                "t2": float(optimal_2tier["t2"]),
+                "total_cost": float(optimal_2tier["total_cost"]),
+                "avg_cost_per_app": float(optimal_2tier["avg_cost_per_app"]),
+                "high_rate": float(optimal_2tier["high_risk"]["rate"]),
+            },
+            "unconstrained_3tier": unconstrained_entry,
+        },
+        "curve": curve,
+    }
+
+
+def plot_business_and_capacity_figures(
+    holdout_3tier,
+    holdout_opt_2tier,
+    holdout_default_2tier,
+    fine_curve_payload,
+    figures_dir,
+):
+    """Vẽ 2 biểu đồ slide: (12) Hiệu quả kinh doanh 3 tầng Hold-out; (13) Biến thiên ngưỡng theo công suất."""
+    figures_dir.mkdir(parents=True, exist_ok=True)
+    sns.set_theme(style="whitegrid", context="notebook")
+
+    # 1. Biểu đồ 12: Hiệu quả kinh doanh 3 tầng trên Hold-out (61.503 hồ sơ)
+    fig, axes = plt.subplots(1, 3, figsize=(18.5, 5.4), dpi=160)
+
+    # Panel (a): Tổng chi phí 0.5 vs 2 tầng tối ưu vs 3 tầng
+    cost_labels = [
+        "Ngưỡng mặc định\n(t = 0,50)",
+        f"2 tầng tối ưu\n(t = {holdout_opt_2tier['t1']:.3f})",
+        f"3 tầng (T1={holdout_3tier['t1']:.3f},\nT2={holdout_3tier['t2']:.2f})",
+    ]
+    costs_vals = [
+        holdout_default_2tier["total_cost"],
+        holdout_opt_2tier["total_cost"],
+        holdout_3tier["total_cost"],
+    ]
+    save_vs_05 = (costs_vals[0] - costs_vals[2]) / costs_vals[0] * 100.0
+    save_vs_2t = (costs_vals[1] - costs_vals[2]) / costs_vals[1] * 100.0
+    c_bars = axes[0].bar(cost_labels, costs_vals, color=["#94a3b8", "#f59e0b", "#16a34a"], width=0.52)
+    axes[0].set_title("(a) Tổng chi phí kỳ vọng (Hold-out 61.503 hồ sơ)", fontweight="bold")
+    axes[0].set_ylabel("Tổng chi phí (FN=10 | Manual=0,7 | FP=1)")
+    axes[0].set_ylim(0, max(costs_vals) * 1.24)
+    for idx, (bar, val) in enumerate(zip(c_bars, costs_vals)):
+        extra = ""
+        if idx == 2:
+            extra = f"\n(-{save_vs_2t:.2f}% vs 2 tầng\n-{save_vs_05:.2f}% vs 0,5)"
+        axes[0].text(
+            bar.get_x() + bar.get_width() / 2.0, val + max(costs_vals) * 0.02,
+            f"{val:,.1f}{extra}", ha="center", va="bottom", fontsize=8.5, fontweight="bold" if idx == 2 else "normal",
+        )
+
+    # Panel (b): Tỷ lệ vỡ nợ thực tế trong từng nhóm vs toàn tập (8,07%)
+    tiers = ["low_risk", "medium_risk", "high_risk"]
+    t_names = ["LOW_RISK\n(Duyệt tự động)", "MEDIUM_RISK\n(Thẩm định tay)", "HIGH_RISK\n(Từ chối tự động)"]
+    def_rates = [holdout_3tier[k]["default_rate"] * 100.0 for k in tiers]
+    overall_dr = holdout_3tier["overall_default_rate"] * 100.0
+    d_bars = axes[1].bar(t_names, def_rates, color=["#22c55e", "#eab308", "#ef4444"], width=0.52)
+    axes[1].axhline(overall_dr, color="#1e293b", linestyle="--", linewidth=1.8,
+                    label=f"Tỷ lệ vỡ nợ toàn tập ({overall_dr:.2f}%)")
+    axes[1].set_title("(b) Tỷ lệ vỡ nợ thực tế từng tầng vs Toàn tập", fontweight="bold")
+    axes[1].set_ylabel("Tỷ lệ vỡ nợ thực tế (%)")
+    axes[1].set_ylim(0, max(def_rates) * 1.22)
+    axes[1].legend(loc="upper left", fontsize=8.5)
+    for bar, val in zip(d_bars, def_rates):
+        ratio = val / overall_dr if overall_dr > 0 else 0.0
+        axes[1].text(
+            bar.get_x() + bar.get_width() / 2.0, val + 0.9,
+            f"{val:.2f}%\n({ratio:.2f}x mức chung)", ha="center", va="bottom", fontsize=8.5,
+        )
+
+    # Panel (c): Tỷ trọng số hồ sơ vs Tỷ trọng ca vỡ nợ gom được
+    n_pos = max(1, holdout_3tier["n_positive"])
+    app_shares = [holdout_3tier[k]["rate"] * 100.0 for k in tiers]
+    def_shares = [holdout_3tier[k]["defaults"] / n_pos * 100.0 for k in tiers]
+    x = np.arange(len(tiers))
+    w = 0.35
+    b1 = axes[2].bar(x - w / 2, app_shares, width=w, color="#3b82f6", label="% Tổng số hồ sơ")
+    b2 = axes[2].bar(x + w / 2, def_shares, width=w, color="#dc2626", label="% Tổng ca vỡ nợ")
+    axes[2].set_xticks(x)
+    axes[2].set_xticklabels(t_names, fontsize=8.5)
+    axes[2].set_ylabel("Tỷ trọng (%)")
+    axes[2].set_ylim(0, max(max(app_shares), max(def_shares)) * 1.26)
+    cap_med_high = holdout_3tier["default_capture_med_high"] * 100.0
+    axes[2].set_title(
+        f"(c) Phân bổ hồ sơ vs Gom vỡ nợ (MED+HIGH gom {cap_med_high:.2f}%)", fontweight="bold"
+    )
+    axes[2].legend(loc="upper right", fontsize=8.5)
+    for bar in list(b1) + list(b2):
+        h = bar.get_height()
+        axes[2].text(bar.get_x() + bar.get_width() / 2.0, h + 1.0, f"{h:.2f}%",
+                     ha="center", va="bottom", fontsize=8)
+
+    fig.tight_layout()
+    fig.savefig(figures_dir / "12_hieu_qua_kinh_doanh_3_tang.png", bbox_inches="tight")
+    plt.close(fig)
+
+    # 2. Biểu đồ 13: Biến thiên cặp ngưỡng (T1, T2) & Hiệu quả theo công suất MANUAL_REVIEW
+    curve_df = pd.DataFrame(fine_curve_payload["curve"])
+    uncon = fine_curve_payload["baselines"]["unconstrained_3tier"]
+
+    fig, axes = plt.subplots(1, 2, figsize=(15.5, 5.2), dpi=160)
+    if not curve_df.empty:
+        caps_pct = curve_df["medium_rate"] * 100.0
+        axes[0].plot(caps_pct, curve_df["t1"], marker="o", markersize=3.5, linewidth=2.2,
+                     color="#16a34a", label="T1 (Ngưỡng AUTO_APPROVE: p < T1)")
+        axes[0].plot(caps_pct, curve_df["t2"], marker="s", markersize=3.5, linewidth=2.2,
+                     color="#dc2626", label="T2 (Ngưỡng AUTO_REJECT: p ≥ T2)")
+        axes[0].fill_between(caps_pct, curve_df["t1"], curve_df["t2"], color="#fef08a", alpha=0.45,
+                             label="Vùng thẩm định thủ công [T1, T2)")
+        axes[0].scatter([uncon["medium_rate"] * 100.0], [uncon["t1"]], color="#15803d", s=70, zorder=5)
+        axes[0].scatter([uncon["medium_rate"] * 100.0], [uncon["t2"]], color="#991b1b", s=70, zorder=5)
+        axes[0].set_ylim(0.04, float(curve_df["t2"].max()) * 1.12)
+        axes[0].annotate(
+            f"Không giới hạn ({uncon['medium_rate']*100:.1f}%)\nT1={uncon['t1']:.3f}, T2={uncon['t2']:.2f}",
+            xy=(uncon["medium_rate"] * 100.0, uncon["t2"]),
+            xytext=(uncon["medium_rate"] * 100.0 - 12.5, uncon["t2"] - 0.045),
+            arrowprops={"arrowstyle": "->", "color": "#334155"},
+            bbox={"boxstyle": "round,pad=0.3", "fc": "white", "ec": "#cbd5e1", "alpha": 0.92},
+            fontsize=8.5,
+        )
+        axes[0].set_title("(a) Ngưỡng (T1, T2) co giãn theo công suất nhân sự", fontweight="bold")
+        axes[0].set_xlabel("Tỷ lệ hồ sơ đưa vào thẩm định thủ công (%)")
+        axes[0].set_ylabel("Giá trị ngưỡng xác suất")
+        axes[0].legend(loc="upper left", fontsize=8.5)
+
+        axes[1].stackplot(
+            caps_pct,
+            curve_df["low_rate"] * 100.0,
+            curve_df["medium_rate"] * 100.0,
+            curve_df["high_rate"] * 100.0,
+            labels=["LOW_RISK (%)", "MEDIUM_RISK (%)", "HIGH_RISK (%)"],
+            colors=["#86efac", "#fde047", "#fca5a5"],
+            alpha=0.65,
+        )
+        ax_r = axes[1].twinx()
+        ax_r.plot(caps_pct, curve_df["cost_saving_vs_opt_2tier_pct"], color="#1d4ed8", linewidth=2.4,
+                  marker="o", markersize=3.5, label="Tiết kiệm chi phí vs 2 tầng (%)")
+        ax_r.set_ylabel("Tiết kiệm chi phí vs 2 tầng tối ưu (%)", color="#1d4ed8")
+        ax_r.tick_params(axis="y", labelcolor="#1d4ed8")
+        ax_r.grid(False)
+        axes[1].set_title("(b) Phân bổ 3 tầng & % Tiết kiệm chi phí theo công suất", fontweight="bold")
+        axes[1].set_xlabel("Tỷ lệ hồ sơ đưa vào thẩm định thủ công (%)")
+        axes[1].set_ylabel("Tỷ trọng hồ sơ (%)")
+        axes[1].set_ylim(0, 100)
+        lines1, labels1 = axes[1].get_legend_handles_labels()
+        lines2, labels2 = ax_r.get_legend_handles_labels()
+        axes[1].legend(lines1 + lines2, labels1 + labels2, loc="lower left", fontsize=8)
+
+    fig.tight_layout()
+    fig.savefig(figures_dir / "13_bien_thien_nguong_theo_cong_suat.png", bbox_inches="tight")
+    plt.close(fig)
+
+
 def compute_classification_metrics(y_true, y_prob, threshold=0.5):
     """Tính các chỉ số phân loại chuẩn (ROC-AUC, PR-AUC, Confusion Matrix) tại một ngưỡng đơn t."""
     y = np.asarray(y_true, dtype=int)
@@ -803,7 +1028,11 @@ def run_evaluation(
     if not model_path.is_file():
         download_from_r2(f"models/{model_path.name}", model_path)
 
-    oof_path = PROJECT_ROOT / "data/exports/tuned_oof_predictions.parquet"
+    oof_path = (PROJECT_ROOT / out_cfg["cv_results_path"]).with_name("tuned_oof_predictions.parquet")
+    if not oof_path.is_file():
+        legacy_oof = PROJECT_ROOT / "data/exports/tuned_oof_predictions.parquet"
+        if legacy_oof.is_file():
+            oof_path = legacy_oof
     oof_df = load_oof_predictions(oof_path, config)
 
     feature_path = PROJECT_ROOT / out_cfg["feature_names_path"]
@@ -906,6 +1135,16 @@ def run_evaluation(
     )
     write_frame(sensitivity_df, sensitivity_path)
 
+    fine_curve_payload = build_fine_capacity_curve(
+        y_oof, p_oof, config, grid_df=grid_df, sorted_index=sorted_index
+    )
+    fine_policy_path = PROJECT_ROOT / "ml/configs/policy_sensitivity.json"
+    write_json(fine_curve_payload, fine_policy_path)
+    write_frame(
+        pd.DataFrame(fine_curve_payload["curve"]),
+        sensitivity_path.with_name("threshold_sensitivity_fine.csv"),
+    )
+
     cost_saving_holdout = holdout_opt_2tier["total_cost"] - holdout_3tier["total_cost"]
     metrics_payload = {
         "model": feature_meta.get("best_model", type(model).__name__),
@@ -942,6 +1181,7 @@ def run_evaluation(
     write_json(metrics_payload, metrics_path)
 
     if generate_plots:
+        figures_dir = PROJECT_ROOT / "data/exports/figures"
         plot_evaluation_figures(
             y_holdout.to_numpy(dtype=int),
             holdout_probs,
@@ -950,14 +1190,21 @@ def run_evaluation(
             sensitivity_df,
             selected_oof_policy,
             holdout_3tier,
-            PROJECT_ROOT / "docs/figures",
+            figures_dir,
         )
         plot_binary_threshold_figure(
             binary_grid_df,
             oof_binary_clf,
             holdout_clf_metrics,
             holdout_binary_clf,
-            PROJECT_ROOT / "docs/figures",
+            figures_dir,
+        )
+        plot_business_and_capacity_figures(
+            holdout_3tier,
+            holdout_opt_2tier,
+            holdout_default_2tier,
+            fine_curve_payload,
+            figures_dir,
         )
 
     print(f"\n=== BƯỚC 1: CHỌN 1 NGƯỠNG ĐƠN t* (PHÂN LOẠI 0/1 KAGGLE) TRÊN OOF ({len(oof_df):,} HỒ SƠ) ===")

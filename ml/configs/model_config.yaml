@@ -8,8 +8,8 @@ project:
 #2 Cấu hình dữ liệu
 
 data:
-  train_path: data/exports/gold_train.parquet
-  test_path: data/exports/gold_test.parquet
+  train_path: data/exports/gold/gold_train.parquet
+  test_path: data/exports/gold/gold_test.parquet
 
   target_column: TARGET
   id_column: SK_ID_CURR
@@ -326,16 +326,16 @@ output:
 
     thresholds_path: ml/configs/thresholds.json
 
-    cv_results_path: data/exports/cv_results.csv
+    cv_results_path: data/exports/training/cv_results.csv
 
-    oof_predictions_path: data/exports/oof_predictions.parquet
+    oof_predictions_path: data/exports/training/oof_predictions.parquet
 
-    metrics_path: data/exports/evaluation_metrics.json
+    metrics_path: data/exports/evaluation/evaluation_metrics.json
 
-    threshold_sensitivity_path: data/exports/threshold_sensitivity.csv
+    threshold_sensitivity_path: data/exports/evaluation/threshold_sensitivity.csv
 
-    kaggle_submission_path: data/exports/kaggle_submission.csv
+    kaggle_submission_path: data/exports/submissions/kaggle_submission.csv
 
-    kaggle_submission_binary_path: data/exports/kaggle_submission_binary.csv
+    kaggle_submission_binary_path: data/exports/submissions/kaggle_submission_binary.csv
 
-    feature_names_path: data/exports/feature_names.json
+    feature_names_path: data/exports/training/feature_names.json

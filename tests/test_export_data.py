@@ -50,7 +50,7 @@ def sample(tmp_path, monkeypatch):
 
 
 def test_contract():
-    assert gold.EXPORT_DIR == gold.PROJECT_ROOT / "data" / "exports"
+    assert gold.EXPORT_DIR == gold.PROJECT_ROOT / "data" / "exports" / "gold"
     names = [name for group in gold.HISTORIES.values() for name in group]
     assert len(names) == 50 and len(gold.GOLD_EXPRESSIONS) == 10
     assert len(gold.HISTORY_FLAGS) == 6

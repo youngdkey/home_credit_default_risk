@@ -1,26 +1,60 @@
-"""FastAPI cho tra cứu và chấm điểm hồ sơ.
+"""FastAPI cho tra cứu, chấm điểm hồ sơ, giải thích SHAP, What-if và giao diện Demo.
 
-- Nạp mô hình một lần khi khởi động, ưu tiên local rồi đọc R2 vào RAM.
-- Tra cứu một hồ sơ tại PostgreSQL, không quét lại Gold ở mỗi yêu cầu.
-- Chỉ trả dự đoán thành công sau khi giao dịch lưu log hoàn tất.
+- Nạp mô hình và dữ liệu độ nhạy công suất một lần khi khởi động, ưu tiên local rồi đọc R2 vào RAM.
+- Tra cứu một hồ sơ tại PostgreSQL cho /predict; /predict/explain và /predict/what-if ưu tiên PostgreSQL
+  và tự fallback đọc gold_test.parquet nếu PostgreSQL chưa sẵn sàng (trừ DEMO_MODE=1).
+- Chỉ ghi log vào prediction_logs ở POST /predict; các endpoint mô phỏng/giải thích chạy hoàn toàn trên RAM.
 """
 
+import json
 import logging
+import math
 import os
-from contextlib import closing, asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from io import BytesIO
-
+from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from api import database as db
-from api.schemas import PredictionRequest, PredictionResponse
-from ml.src.predict import Predictor
+from api.schemas import (
+    DetailedPredictionResponse,
+    ExplainRequest,
+    ManualApplicantRequest,
+    PredictionRequest,
+    PredictionResponse,
+    WhatIfRequest,
+    WhatIfResponse,
+    _check_financial_and_age_consistency,
+)
+from ml.src.predict import (
+    Predictor,
+    build_new_applicant_features,
+    recompute_application_derived_features,
+)
 from src.utils.storage import get_r2_client
 
 logger = logging.getLogger("uvicorn.error")
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+KEY_INPUT_FIELDS = (
+    "AMT_INCOME_TOTAL",
+    "AMT_CREDIT",
+    "AMT_ANNUITY",
+    "AMT_GOODS_PRICE",
+    "CNT_FAM_MEMBERS",
+    "DAYS_BIRTH",
+    "DAYS_EMPLOYED",
+    "EXT_SOURCE_1",
+    "EXT_SOURCE_2",
+    "EXT_SOURCE_3",
+    "BUR_AMT_DEBT_SUM",
+    "INS_LATE_PERIOD_RATIO",
+)
 
 
 def load_predictor() -> Predictor:
@@ -46,10 +80,22 @@ def load_predictor() -> Predictor:
             return Predictor.load(BytesIO(body.read()), thresholds, source="r2")
 
 
+def load_policy_sensitivity() -> dict[str, Any] | None:
+    policy_path = db.ROOT / os.getenv("POLICY_SENSITIVITY_PATH", "ml/configs/policy_sensitivity.json")
+    if not policy_path.is_file():
+        return None
+    try:
+        return json.loads(policy_path.read_text(encoding="utf-8-sig"))
+    except Exception as exc:  # pragma: no cover - chỉ phòng ngừa file cấu hình hỏng
+        logger.warning("Không đọc được policy_sensitivity.json (%s).", type(exc).__name__)
+        return None
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.engine = None
     app.state.predictor = None
+    app.state.policy_sensitivity = load_policy_sensitivity()
     try:
         app.state.engine = db.get_engine()
     except (ValueError, SQLAlchemyError, ImportError) as exc:
@@ -70,7 +116,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Home Credit Default Risk" + (" | DEMO" if os.getenv("DEMO_MODE") == "1" else ""),
     description=("**Mô phỏng** trên dữ liệu huấn luyện giả. Không sử dụng để ra quyết định tín dụng."
-                 if os.getenv("DEMO_MODE") == "1" else "Tra cứu đặc trưng và phân tầng rủi ro."),
+                 if os.getenv("DEMO_MODE") == "1" else "Tra cứu đặc trưng, phân tầng rủi ro, SHAP và What-if."),
     lifespan=lifespan,
     swagger_ui_parameters={"validatorUrl": None},
 )
@@ -81,6 +127,105 @@ def resources(request: Request):
     if state.engine is None or state.predictor is None:
         raise HTTPException(503, "Chưa sẵn sàng kết nối PostgreSQL hoặc chạy mô hình.")
     return state.engine, state.predictor
+
+
+def predictor_only(request: Request) -> Predictor:
+    predictor = request.app.state.predictor
+    if predictor is None:
+        raise HTTPException(503, "Chưa sẵn sàng mô hình suy luận.")
+    return predictor
+
+
+def _is_db_ready(engine) -> bool:
+    if engine is None:
+        return False
+    try:
+        with engine.connect() as conn:
+            return conn.scalar(select(db.customer_features.c.sk_id_curr).limit(1)) is not None
+    except SQLAlchemyError:
+        return False
+
+
+def _lookup_from_gold_parquet(customer_id: int) -> dict[str, Any] | None:
+    if os.getenv("DEMO_MODE") == "1":
+        return None
+    exports_dir = db.ROOT / os.getenv("EXPORTS_DIR", "data/exports")
+    gold_test_path = exports_dir / "gold" / "gold_test.parquet"
+    if not gold_test_path.is_file():
+        gold_test_path = exports_dir / "gold_test.parquet"
+    if not gold_test_path.is_file():
+        return None
+    import pyarrow.parquet as pq
+
+    table = pq.read_table(gold_test_path, filters=[("SK_ID_CURR", "=", int(customer_id))])
+    if table.num_rows == 0:
+        return None
+    row = table.to_pylist()[0]
+    row.pop("SK_ID_CURR", None)
+    row.pop("TARGET", None)
+    return row
+
+
+def _lookup_for_explain_or_whatif(request: Request, customer_id: int) -> dict[str, Any]:
+    engine = getattr(request.app.state, "engine", None)
+    db_failed = engine is None
+    if engine is not None:
+        try:
+            with engine.connect() as conn:
+                features = db.lookup(conn, customer_id)
+                if features is not None:
+                    return features
+                # Nếu bảng rỗng hoàn toàn, cho phép fallback sang gold_test.parquet nếu có.
+                if conn.scalar(select(db.customer_features.c.sk_id_curr).limit(1)) is not None:
+                    raise HTTPException(404, "Không tìm thấy SK_ID_CURR trong bảng tra cứu.")
+                db_failed = True
+        except HTTPException:
+            raise
+        except SQLAlchemyError:
+            db_failed = True
+
+    if db_failed:
+        fallback = _lookup_from_gold_parquet(customer_id)
+        if fallback is not None:
+            return fallback
+        if engine is not None:
+            raise HTTPException(503, "Không thể tra cứu hồ sơ từ PostgreSQL.")
+        raise HTTPException(503, "PostgreSQL chưa kết nối và không có nguồn tra cứu cục bộ.")
+    raise HTTPException(404, "Không tìm thấy SK_ID_CURR trong bảng tra cứu.")
+
+
+def _resolve_thresholds(request: Request, predictor: Predictor, max_manual_rate: float | None) -> tuple[float, float]:
+    if max_manual_rate is None:
+        return predictor.t1, predictor.t2
+    policy = getattr(request.app.state, "policy_sensitivity", None) or load_policy_sensitivity()
+    if not policy or not policy.get("curve"):
+        return predictor.t1, predictor.t2
+
+    target_pct = round(float(max_manual_rate) * 100.0)
+    curve = policy["curve"]
+    exact = next((p for p in curve if p.get("cap_pct") == target_pct), None)
+    chosen = exact or min(curve, key=lambda p: abs(float(p["max_manual_review_cap"]) - float(max_manual_rate)))
+    return float(chosen["t1"]), float(chosen["t2"])
+
+
+def _extract_key_inputs(features: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key in KEY_INPUT_FIELDS:
+        if key not in features:
+            continue
+        val = features[key]
+        if isinstance(val, (int, float)) and not math.isfinite(float(val)):
+            val = None
+        out[key] = val
+    return out
+
+
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+def demo_ui():
+    index_path = STATIC_DIR / "index.html"
+    if not index_path.is_file():
+        raise HTTPException(404, "Chưa có giao diện Demo.")
+    return HTMLResponse(index_path.read_text(encoding="utf-8"))
 
 
 @app.get("/health")
@@ -100,6 +245,24 @@ def health(request: Request):
     return {"status": "ok", "model_source": predictor.source}
 
 
+@app.get("/policy/sensitivity")
+def get_policy_sensitivity(request: Request):
+    predictor = getattr(request.app.state, "predictor", None)
+    policy = getattr(request.app.state, "policy_sensitivity", None) or load_policy_sensitivity()
+    if policy is None:
+        raise HTTPException(404, "Chưa có policy_sensitivity.json. Hãy chạy ml/src/evaluate.py.")
+    engine = getattr(request.app.state, "engine", None)
+    return {
+        **policy,
+        "active_thresholds": {
+            "t1": predictor.t1 if predictor else policy["baselines"]["unconstrained_3tier"]["t1"],
+            "t2": predictor.t2 if predictor else policy["baselines"]["unconstrained_3tier"]["t2"],
+        },
+        "db_connected": _is_db_ready(engine),
+        "model_source": predictor.source if predictor else None,
+    }
+
+
 @app.post("/predict", response_model=PredictionResponse)
 def predict(payload: PredictionRequest, request: Request) -> PredictionResponse:
     engine, predictor = resources(request)
@@ -116,7 +279,91 @@ def predict(payload: PredictionRequest, request: Request) -> PredictionResponse:
         raise
     except SQLAlchemyError:
         raise HTTPException(503, "Không thể tra cứu hoặc lưu dự đoán.") from None
-    except Exception as exc:
-        logger.error("Dữ liệu không tương thích mô hình (%s).", type(exc).__name__)
+    except Exception:
+        logger.error("Dữ liệu không tương thích mô hình.")
         raise HTTPException(500, "Không thể chấm điểm hồ sơ.") from None
     return result
+
+
+@app.post("/predict/explain", response_model=DetailedPredictionResponse)
+def predict_explain(payload: ExplainRequest, request: Request) -> DetailedPredictionResponse:
+    predictor = predictor_only(request)
+    t1, t2 = _resolve_thresholds(request, predictor, payload.max_manual_rate)
+    features = _lookup_for_explain_or_whatif(request, payload.SK_ID_CURR)
+    try:
+        detailed = predictor.predict_detailed(features, t1=t1, t2=t2, top_k=5)
+        return DetailedPredictionResponse(
+            SK_ID_CURR=payload.SK_ID_CURR,
+            key_inputs=_extract_key_inputs(features),
+            **detailed,
+        )
+    except Exception as exc:
+        logger.error("Lỗi giải thích hồ sơ (%s).", type(exc).__name__)
+        raise HTTPException(500, "Không thể giải thích hồ sơ.") from None
+
+
+@app.post("/predict/what-if", response_model=WhatIfResponse)
+def predict_what_if(payload: WhatIfRequest, request: Request) -> WhatIfResponse:
+    predictor = predictor_only(request)
+    t1, t2 = _resolve_thresholds(request, predictor, payload.max_manual_rate)
+    overrides = payload.overrides.model_dump(exclude_none=True)
+    base_features = _lookup_for_explain_or_whatif(request, payload.SK_ID_CURR)
+    sim_features = recompute_application_derived_features(base_features, overrides)
+    try:
+        _check_financial_and_age_consistency(
+            amt_credit=sim_features.get("AMT_CREDIT"),
+            amt_annuity=sim_features.get("AMT_ANNUITY"),
+            amt_goods_price=sim_features.get("AMT_GOODS_PRICE"),
+            days_birth=sim_features.get("DAYS_BIRTH"),
+            days_employed=sim_features.get("DAYS_EMPLOYED"),
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+    try:
+        before_raw = predictor.predict_detailed(base_features, t1=t1, t2=t2, top_k=5)
+        after_raw = predictor.predict_detailed(sim_features, t1=t1, t2=t2, top_k=5)
+
+        before = DetailedPredictionResponse(
+            SK_ID_CURR=payload.SK_ID_CURR,
+            key_inputs=_extract_key_inputs(base_features),
+            **before_raw,
+        )
+        after = DetailedPredictionResponse(
+            SK_ID_CURR=payload.SK_ID_CURR,
+            key_inputs=_extract_key_inputs(sim_features),
+            **after_raw,
+        )
+        delta_prob = float(after.probability - before.probability)
+        return WhatIfResponse(
+            SK_ID_CURR=payload.SK_ID_CURR,
+            before=before,
+            after=after,
+            delta_probability=delta_prob,
+            delta_pct_pts=round(delta_prob * 100.0, 3),
+            tier_changed=(before.risk_tier != after.risk_tier),
+            action_changed=(before.action != after.action),
+        )
+    except Exception as exc:
+        logger.error("Lỗi mô phỏng What-if (%s).", type(exc).__name__)
+        raise HTTPException(500, "Không thể chạy mô phỏng What-if.") from None
+
+
+@app.post("/predict/manual", response_model=DetailedPredictionResponse)
+def predict_manual(payload: ManualApplicantRequest, request: Request) -> DetailedPredictionResponse:
+    predictor = predictor_only(request)
+    t1, t2 = _resolve_thresholds(request, predictor, payload.max_manual_rate)
+    raw_input = payload.applicant.model_dump()
+    if raw_input.get("AMT_GOODS_PRICE") is None:
+        raw_input["AMT_GOODS_PRICE"] = raw_input["AMT_CREDIT"]
+    try:
+        features = build_new_applicant_features(list(predictor.model.feature_names_in_), raw_input)
+        detailed = predictor.predict_detailed(features, t1=t1, t2=t2, top_k=5)
+        return DetailedPredictionResponse(
+            SK_ID_CURR=None,
+            key_inputs=_extract_key_inputs(features),
+            **detailed,
+        )
+    except Exception as exc:
+        logger.error("Lỗi chấm điểm hồ sơ mới (%s).", type(exc).__name__)
+        raise HTTPException(500, "Không thể chấm điểm hồ sơ mới.") from None
