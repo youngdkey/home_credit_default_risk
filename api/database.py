@@ -122,10 +122,13 @@ if __name__ == "__main__":
     parser.add_argument("--update", action="store_true", help="Cập nhật cả khóa đã tồn tại.")
     args = parser.parse_args()
     exports = ROOT / os.getenv("EXPORTS_DIR", "data/exports")
+    gold_test_path = exports / "gold" / "gold_test.parquet"
+    if not gold_test_path.is_file():
+        gold_test_path = exports / "gold_test.parquet"
     try:
         engine = get_engine()
         try:
-            count = load_lookup(engine, exports / "gold_test.parquet", update=args.update)
+            count = load_lookup(engine, gold_test_path, update=args.update)
             print(f"Đã nạp {count:,} hồ sơ vào customer_features_lookup.")
         finally:
             engine.dispose()

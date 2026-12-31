@@ -24,7 +24,7 @@ from src.utils import storage
 from src.utils.database import PROJECT_ROOT, get_duckdb_connection
 
 
-EXPORT_DIR = PROJECT_ROOT / "data" / "exports"
+EXPORT_DIR = PROJECT_ROOT / "data" / "exports" / "gold"
 ROWS = {"train": 307_511, "test": 48_744}
 # Hợp đồng bàn giao độc lập với kết quả dbt. Không tự chấp nhận một cột bị
 # xóa ở cả Intermediate và Gold chỉ vì hai schema vẫn khớp nhau.

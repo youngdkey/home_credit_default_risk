@@ -13,7 +13,6 @@ venv/
 data/raw/*
 !data/raw/README.md
 data/exports/*
-!data/exports/.gitkeep
 database/*.duckdb
 database/*.duckdb.wal
 models/*.joblib

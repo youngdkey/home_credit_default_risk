@@ -129,7 +129,7 @@ def test_run_evaluation_end_to_end_no_leakage(tmp_path, monkeypatch, synthetic_g
         "fold": np.array([1 + (i % 5) for i in range(len(X_dev))]),
         "best_tuned": oof_probs,
     })
-    tr.write_frame(oof_df, tmp_path / "data/exports/tuned_oof_predictions.parquet")
+    tr.write_frame(oof_df, tmp_path / "data/exports/training/tuned_oof_predictions.parquet")
     tr.write_json(
         {
             "best_model": "ensemble_xgb_lgb",
@@ -169,9 +169,9 @@ def test_run_evaluation_end_to_end_no_leakage(tmp_path, monkeypatch, synthetic_g
 
     sens_df = pd.read_csv(tmp_path / cfg["output"]["threshold_sensitivity_path"])
     assert {"default_2tier_0.5", "optimal_2tier", "optimal_3tier_unconstrained"} <= set(sens_df["scenario"])
-    assert (tmp_path / "docs/figures/09_roc_pr_holdout_test.png").is_file()
-    assert (tmp_path / "docs/figures/10_toi_uu_nguong_3_tang_chi_phi.png").is_file()
-    assert (tmp_path / "docs/figures/11_toi_uu_nguong_nhi_phan_kaggle.png").is_file()
+    assert (tmp_path / "data/exports/figures/09_roc_pr_holdout_test.png").is_file()
+    assert (tmp_path / "data/exports/figures/10_toi_uu_nguong_3_tang_chi_phi.png").is_file()
+    assert (tmp_path / "data/exports/figures/11_toi_uu_nguong_nhi_phan_kaggle.png").is_file()
 
     # Kiểm tra chế độ ràng buộc công suất --max-manual-rate
     ev.run_evaluation(cfg, max_manual_rate=0.20, generate_plots=False, generate_submission=False, upload=False, full_gold=None)
