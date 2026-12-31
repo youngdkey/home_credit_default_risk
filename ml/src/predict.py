@@ -12,11 +12,15 @@ import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, BinaryIO, Mapping
+from threading import Lock
+from typing import Any, BinaryIO, Iterable, Mapping, Protocol
+from weakref import WeakKeyDictionary
 
 import joblib
 import numpy as np
 import pandas as pd
+from sklearn.ensemble import VotingClassifier
+from sklearn.pipeline import Pipeline
 
 try:
     import shap
@@ -97,7 +101,8 @@ HISTORY_COUNT_FLAGS: dict[str, tuple[str, ...]] = {
     "HAS_INSTALLMENTS_HISTORY": ("INS_PERIOD_COUNT", "INS_LATE_PERIOD_RATIO"),
 }
 
-_EXPLAINER_CACHE: dict[int, dict[str, Any]] = {}
+_EXPLAINER_CACHE: WeakKeyDictionary[VotingClassifier, dict[str, Any]] = WeakKeyDictionary()
+_EXPLAINER_LOCK = Lock()
 
 
 def classify_risk(probability: float, t1: float, t2: float) -> tuple[str, str]:
@@ -240,17 +245,24 @@ def build_new_applicant_features(
 
 def _extract_member_explainers(model: Any) -> dict[str, Any]:
     """Tạo và cache TreeExplainer + bộ giải mã danh mục cho XGBoost / LightGBM."""
-    cache_key = id(model)
-    if cache_key in _EXPLAINER_CACHE:
-        return _EXPLAINER_CACHE[cache_key]
-
     named = getattr(model, "named_estimators_", None)
-    raw_weights = getattr(model, "weights", None)
-    if not named or shap is None:
-        entry = {"mode": "fallback"}
-        _EXPLAINER_CACHE[cache_key] = entry
-        return entry
+    if not named:
+        return {"mode": "fallback"}
+    if not isinstance(model, VotingClassifier):
+        return _build_member_explainers(model, named)
 
+    # Concurrent first requests share one construction. A model reload must
+    # never pick up another model's pipelines via a recycled object id.
+    with _EXPLAINER_LOCK:
+        if model not in _EXPLAINER_CACHE:
+            _EXPLAINER_CACHE[model] = _build_member_explainers(model, named)
+        return _EXPLAINER_CACHE[model]
+
+
+def _build_member_explainers(model: Any, named: Mapping[str, Any]) -> dict[str, Any]:
+    if shap is None:
+        return {"mode": "fallback"}
+    raw_weights = getattr(model, "weights", None)
     weight_list = list(raw_weights) if raw_weights is not None else [1.0] * len(named)
     total_w = float(sum(weight_list)) or 1.0
     weights = {name: float(w) / total_w for name, w in zip(named.keys(), weight_list)}
@@ -286,9 +298,7 @@ def _extract_member_explainers(model: Any) -> dict[str, Any]:
             "weight": weights[name],
         }
 
-    entry = {"mode": "tree_ensemble" if members else "fallback", "members": members}
-    _EXPLAINER_CACHE[cache_key] = entry
-    return entry
+    return {"mode": "tree_ensemble" if members else "fallback", "members": members}
 
 
 def _format_feature_value(raw_val: Any) -> str:
@@ -304,6 +314,12 @@ def _format_feature_value(raw_val: Any) -> str:
     return f"{cleaned:.4f}".rstrip("0").rstrip(".")
 
 
+def _binary_probability(scores: np.ndarray) -> float:
+    if scores.shape != (1, 2):
+        raise ValueError("Cần đúng hai xác suất cho một hồ sơ.")
+    return float(scores[0, 1])
+
+
 def explain_row(
     model: Any,
     features: Mapping[str, Any],
@@ -317,14 +333,10 @@ def explain_row(
         raise ValueError(f"Hồ sơ thiếu {len(missing)} cột mà mô hình yêu cầu (vd: {missing[:3]}).")
 
     frame = pd.DataFrame([{col: features[col] for col in columns}], columns=columns)
-    scores = model.predict_proba(frame)
-    if scores.shape != (1, 2):
-        raise ValueError("Cần đúng hai xác suất cho một hồ sơ.")
-    probability = float(scores[0, 1])
-
     cache = _extract_member_explainers(model)
     member_probs: dict[str, float] = {}
     if cache["mode"] != "tree_ensemble":
+        probability = _binary_probability(model.predict_proba(frame))
         # Fallback gọn nhẹ cho mô hình demo (ví dụ LogisticRegression 1 cột trong DEMO_MODE=1).
         drivers = []
         for col in columns[: min(top_k, len(columns))]:
@@ -345,17 +357,31 @@ def explain_row(
         }
 
     members = cache["members"]
+    # Soft voting averages the member probabilities. Reuse the same encoded
+    # row for prediction and SHAP only for the exact two-step pipelines.
+    voting_params = model.get_params(deep=False) if type(model) is VotingClassifier else {}
+    reuse_scores = (
+        voting_params.get("voting") == "soft"
+        and len(members) == len(voting_params["estimators"])
+        and all(type(m["pipe"]) is Pipeline and len(m["pipe"]) == 2 for m in members.values())
+    )
+    member_scores = []
     weighted_logit_shap: np.ndarray | None = None
     weighted_pct_pts: np.ndarray | None = None
     feat_names_ref: list[str] = []
     base_prob_ens = 0.0
 
     for name, info in members.items():
-        m_prob = float(info["pipe"].predict_proba(frame)[0, 1])
+        encoded = info["transformer"].transform(frame)
+        if reuse_scores:
+            scores = info["estimator"].predict_proba(encoded)
+            member_scores.append(scores)
+        else:
+            scores = info["pipe"].predict_proba(frame)
+        m_prob = _binary_probability(scores)
         member_probs[name] = m_prob
         base_prob_ens += info["weight"] * info["base_prob"]
 
-        encoded = info["transformer"].transform(frame)
         raw_vals = info["tree"].shap_values(encoded)
         if isinstance(raw_vals, list):
             raw_vals = raw_vals[1]
@@ -374,6 +400,12 @@ def explain_row(
         weighted_logit_shap = arr * info["weight"] if weighted_logit_shap is None else weighted_logit_shap + arr * info["weight"]
         weighted_pct_pts = pct_pts * info["weight"] if weighted_pct_pts is None else weighted_pct_pts + pct_pts * info["weight"]
 
+    if reuse_scores:
+        probability = _binary_probability(
+            np.average(member_scores, axis=0, weights=voting_params["weights"])
+        )
+    else:
+        probability = _binary_probability(model.predict_proba(frame))
     assert weighted_logit_shap is not None and weighted_pct_pts is not None
     contributions = []
     for idx, col in enumerate(feat_names_ref):
@@ -404,9 +436,16 @@ def explain_row(
     }
 
 
+class ProbabilityModel(Protocol):
+    @property
+    def feature_names_in_(self) -> Iterable[str]: ...
+
+    def predict_proba(self, X: pd.DataFrame) -> np.ndarray: ...
+
+
 @dataclass(frozen=True)
 class Predictor:
-    model: object
+    model: ProbabilityModel
     t1: float
     t2: float
     source: str = "local"
@@ -431,8 +470,8 @@ class Predictor:
             raise ValueError("Danh sách đặc trưng đầu vào của mô hình không hợp lệ.")
         return cls(model, t1, t2, source)
 
-    def predict(self, features: Mapping) -> dict:
-        columns = self.model.feature_names_in_
+    def predict(self, features: Mapping[str, Any]) -> dict[str, Any]:
+        columns = list(self.model.feature_names_in_)
         # JSONB không giữ thứ tự khóa. Phân biệt cột bị thiếu với giá trị NULL.
         if not set(columns).issubset(features):
             raise ValueError("Hồ sơ Gold thiếu cột mà mô hình yêu cầu.")

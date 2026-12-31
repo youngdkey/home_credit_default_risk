@@ -97,6 +97,8 @@ def test_demo_ui_and_policy_sensitivity(demo_api):
     ui = client.get("/")
     assert ui.status_code == 200 and "Home Credit Default Risk" in ui.text
 
+    assert client.get("/v2").status_code == 200
+
     pol = client.get("/policy/sensitivity")
     assert pol.status_code == 200
     body = pol.json()
@@ -184,6 +186,7 @@ def test_real_model_explain_and_manual_if_present():
     )
     res = predictor.predict_detailed(profile, top_k=5)
     assert 0.0 < res["probability"] < 1.0
+    assert res["probability"] == predictor.predict(profile)["probability"]
     assert set(res["member_probabilities"]) == {"xgboost", "lightgbm"}
     assert len(res["top_risk_up"]) > 0 or len(res["top_risk_down"]) > 0
 
@@ -251,3 +254,25 @@ def test_explain_rejects_combined_whatif_contradiction(demo_api):
     resp = client.post("/predict/what-if", json={"SK_ID_CURR": 100751, "overrides": {"AMT_CREDIT": 20000.0}})
     assert resp.status_code == 422
 
+
+def test_parquet_lookup_cache_tracks_file_and_isolates_rows(monkeypatch, tmp_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    path = tmp_path / "gold_test.parquet"
+    monkeypatch.setattr(main, "_get_gold_test_path", lambda: path)
+    with path.open("wb") as stream:
+        pq.write_table(pa.table({"SK_ID_CURR": [7], "AMT_CREDIT": [123]}), stream)
+    read = MagicMock(wraps=pq.read_table)
+    monkeypatch.setattr(pq, "read_table", read)
+    first = main._lookup_from_gold_parquet(7)
+    assert first is not None
+    assert first == {"AMT_CREDIT": 123}
+    first["AMT_CREDIT"] = 0
+    assert main._lookup_from_gold_parquet(7) == {"AMT_CREDIT": 123}
+    assert read.call_count == 1
+    assert main._lookup_from_gold_parquet(8) is None
+    with path.open("wb") as stream:
+        pq.write_table(pa.table({"SK_ID_CURR": [7, 8], "AMT_CREDIT": [321, 456]}), stream)
+    assert main._lookup_from_gold_parquet(7) == {"AMT_CREDIT": 321}
+    assert main._lookup_from_gold_parquet(8) == {"AMT_CREDIT": 456}
