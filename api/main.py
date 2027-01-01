@@ -254,14 +254,6 @@ def demo_ui():
     return HTMLResponse(index_path.read_text(encoding="utf-8"))
 
 
-@app.get("/v2", response_class=HTMLResponse, include_in_schema=False)
-def demo_ui_v2():
-    index_path = STATIC_DIR / "index_v2.html"
-    if not index_path.is_file():
-        raise HTTPException(404, "Chưa có giao diện Demo v2.")
-    return HTMLResponse(index_path.read_text(encoding="utf-8"))
-
-
 @app.get("/model/overview")
 def get_model_overview(request: Request):
     predictor = getattr(request.app.state, "predictor", None)

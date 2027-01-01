@@ -95,9 +95,9 @@ def demo_api(monkeypatch):
 def test_demo_ui_and_policy_sensitivity(demo_api):
     client, _ = demo_api
     ui = client.get("/")
-    assert ui.status_code == 200 and "Home Credit Default Risk" in ui.text
+    assert ui.status_code == 200 and "Home Credit · Hỗ trợ Quyết định Tín dụng" in ui.text
 
-    assert client.get("/v2").status_code == 200
+    assert client.get("/v2").status_code == 404
 
     pol = client.get("/policy/sensitivity")
     assert pol.status_code == 200
