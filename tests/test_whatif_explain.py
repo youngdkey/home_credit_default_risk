@@ -95,11 +95,11 @@ def demo_api(monkeypatch):
 def test_demo_ui_and_policy_sensitivity(demo_api):
     client, _ = demo_api
     ui = client.get("/")
-    v2 = client.get("/v2")
-    assert ui.status_code == v2.status_code == 200
-    assert ui.content == v2.content
+    assert ui.status_code == 200 and "Home Credit · Hỗ trợ Quyết định Tín dụng" in ui.text
     assert 'id="ov-recall"' in ui.text and 'id="tab-assess"' in ui.text
+    assert "Tập kiểm tra · 61.503 hồ sơ" in ui.text
     assert "Xem bản v1" not in ui.text
+    assert client.get("/v2").status_code == 404
 
     pol = client.get("/policy/sensitivity")
     assert pol.status_code == 200

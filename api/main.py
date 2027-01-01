@@ -247,11 +247,10 @@ def _extract_key_inputs(features: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
-@app.get("/v2", response_class=HTMLResponse, include_in_schema=False)
-def demo_ui_v2():
-    index_path = STATIC_DIR / "index_v2.html"
+def demo_ui():
+    index_path = STATIC_DIR / "index.html"
     if not index_path.is_file():
-        raise HTTPException(404, "Chưa có giao diện Demo v2.")
+        raise HTTPException(404, "Chưa có giao diện Demo.")
     return HTMLResponse(index_path.read_text(encoding="utf-8"))
 
 

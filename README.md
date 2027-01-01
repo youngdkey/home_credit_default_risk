@@ -11,13 +11,23 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-**2. Mỗi lần mở web**, chạy một lệnh sau.
+**2. Mỗi lần mở web**, sao chép và chạy cả khối lệnh sau trong PowerShell. Trình duyệt sẽ tự mở khi ứng dụng sẵn sàng.
 
 ```powershell
+Start-Job {
+    $url = "http://127.0.0.1:8000/"
+    for ($i = 0; $i -lt 60; $i++) {
+        try {
+            Invoke-WebRequest -UseBasicParsing $url -TimeoutSec 1 | Out-Null
+            Start-Process $url
+            break
+        } catch { Start-Sleep -Milliseconds 500 }
+    }
+} | Out-Null
 .\.venv\Scripts\python.exe -m uvicorn api.main:app
 ```
 
-**3. Khi thấy `Application startup complete`**, mở [Web Demo V2](http://127.0.0.1:8000/). Trong mục **Thẩm định**, tra cứu mã `100107` để kiểm tra điểm **29,94%**, xem SHAP hoặc thử What-if. Giữ PowerShell mở trong lúc dùng web và nhấn `Ctrl+C` để dừng.
+**3. Thử tra cứu.** Nếu trình duyệt chưa tự mở sau khi thấy `Application startup complete`, nhấn [Mở Web Demo V2](http://127.0.0.1:8000/). Trong mục **Thẩm định**, tra cứu mã `100107` để kiểm tra điểm **29,94%**, xem SHAP hoặc thử What-if. Giữ PowerShell mở trong lúc dùng web và nhấn `Ctrl+C` để dừng.
 
 Nếu PowerShell báo thiếu `DATABASE_URL`, V2 vẫn tra cứu được từ Gold Test. Cô không cần tạo `.env` cho phần demo này.
 
@@ -51,7 +61,7 @@ Nếu PowerShell báo thiếu `DATABASE_URL`, V2 vẫn tra cứu được từ G
 home-credit-default-risk/
 ├── models/best_model.joblib
 ├── api/
-│   ├── static/index_v2.html
+│   ├── static/index.html
 │   ├── database.py
 │   ├── demo.py
 │   ├── main.py
@@ -88,6 +98,8 @@ home-credit-default-risk/
 │   ├── preprocessing/export_data.py
 │   └── utils/{database.py, storage.py}
 ├── tests/
+│   ├── test_api.py
+│   ├── test_data.py
 │   ├── test_export_data.py
 │   ├── test_preprocess.py
 │   ├── test_train.py
@@ -152,7 +164,7 @@ Huấn luyện lại sẽ cập nhật `models/best_model.joblib` và `data/expo
 
 Có thể giới hạn công suất thẩm định thủ công khi tối ưu ngưỡng bằng `python -m ml.src.evaluate --max-manual-rate 0.25`.
 
-**3) Nạp PostgreSQL và chạy Web Demo V2**
+**3) Nạp PostgreSQL và chạy Web Demo**
 
 Chỉ chạy lệnh sau trong môi trường `.venv` khi đã có Gold Test và bảng tra cứu PostgreSQL chưa có dữ liệu. Nếu bảng đã có dữ liệu, bỏ qua bước nạp.
 
@@ -160,16 +172,14 @@ Chỉ chạy lệnh sau trong môi trường `.venv` khi đã có Gold Test và 
 python -m api.database
 ```
 
-**Chạy lại Web Demo** khi đã có `.venv`, `.env`, mô hình và dữ liệu. Mở PowerShell tại thư mục gốc dự án, bảo đảm PostgreSQL đang chạy rồi thực hiện hai lệnh sau.
+**Chạy lại Web Demo với PostgreSQL.** Khi đã có `.venv`, `.env`, mô hình và dữ liệu, bảo đảm PostgreSQL đang chạy. Dùng bước 2 ở đầu README để tự mở trình duyệt. Khi phát triển, có thể dùng lệnh sau để máy chủ tự khởi động lại mỗi khi mã nguồn thay đổi.
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
 python -m uvicorn api.main:app --reload
 ```
 
-Khi thấy `Application startup complete`, mở [Web Demo V2](http://127.0.0.1:8000/v2). Giữ cửa sổ PowerShell mở trong lúc sử dụng và nhấn `Ctrl+C` để dừng. Nếu máy chủ đã chạy, chỉ cần mở lại đường dẫn.
-
-- Cả `/` và `/v2` đều mở Web Demo V2.
+- [Web Demo V2](http://127.0.0.1:8000/) hỗ trợ điều chỉnh công suất, tra cứu, What-if, tạo hồ sơ mới và SHAP.
 - Tài liệu API Swagger: `http://127.0.0.1:8000/docs`
 - Chế độ mô phỏng bằng dữ liệu giả dùng `$env:DEMO_MODE="1"`. Lệnh Docker bên dưới dùng mô hình thật và PostgreSQL.
 
@@ -231,3 +241,16 @@ Trên Hold-out Test, mô hình Ensemble đạt **ROC-AUC = 0,78699**, **PR-AUC =
 | Ngưỡng mặc định (`t = 0,5`) | 99,38% / 0% / 0,62% | 7,76% / — / 58,27% | 47.589,0 |
 | 2 tầng tối ưu (`t = 0,085`) | 70,75% / 0% / 29,25% | 3,56% / — / 18,99% | 30.064,0 |
 | **3 tầng (`T1 = 0,065; T2 = 0,28`)** | **61,84% / 33,76% / 4,40%** | **2,99% / 13,26% / 39,62%** | **27.557,4** *(-8,34% vs 2 tầng)* |
+
+### 5.4. Kiểm chứng nộp Kaggle (48.744 hồ sơ Test)
+
+Khi nộp dự đoán xác suất của mô hình Ensemble lên hệ thống chấm điểm Kaggle Home Credit Default Risk:
+
+| Mốc đánh giá | Số hồ sơ | ROC-AUC |
+|---|---:|---:|
+| 5-Fold OOF (Development) | 246.008 | 0,78516 |
+| Hold-out Test nội bộ (20%) | 61.503 | 0,78699 |
+| **Kaggle Public Leaderboard** | **48.744** *(subset)* | **0,78524** |
+| **Kaggle Private Leaderboard** | **48.744** *(subset)* | **0,78326** |
+
+Mức chênh lệch giữa OOF (`0,78516`), Public (`0,78524`) và Private (`0,78326`) rất nhỏ, xác nhận mô hình tổng quát hóa ổn định trên dữ liệu ẩn.
