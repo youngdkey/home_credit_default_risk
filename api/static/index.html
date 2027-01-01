@@ -615,7 +615,8 @@
     }
     .peak-caption {
       font-size: 11.5px;
-      color: #94a3bd;
+      color: #f1f5ff;
+      text-shadow: 0 1px 4px #07132c;
       margin-top: 4px;
     }
 
@@ -1271,10 +1272,6 @@
           <svg id="theme-icon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           <span class="dock-tip">Sáng / Tối</span>
         </button>
-        <a class="dock-btn" href="/" aria-label="Xem bản v1">
-          <svg viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-          <span class="dock-tip">Xem bản cũ (v1)</span>
-        </a>
       </nav>
     </div>
 
@@ -1351,18 +1348,18 @@
 
           <article class="tile tile-lemon">
             <div class="kpi-top">
-              Duyệt tự động đúng
-              <span class="info-dot" title="Tỷ lệ trả đúng hạn trong nhóm Rủi ro thấp (Hold-out)."><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></span>
+              Recall hồ sơ xấu
+              <span class="info-dot" title="Trong tất cả hồ sơ thực tế vỡ nợ trong tập kiểm tra gồm 61.503 hồ sơ, bao nhiêu phần trăm được chuyển thẩm định hoặc bị từ chối theo chính sách 3 tầng?"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></span>
             </div>
             <div class="kpi-body">
               <div>
-                <p class="kpi-val" id="ov-acc">97,0%</p>
-                <span class="delta" style="margin-top:8px" id="ov-lowdr-pill">Vỡ nợ 2,99%</span>
+                <p class="kpi-val" id="ov-recall">—</p>
+                <span class="delta" style="margin-top:8px" id="ov-recall-count">Tập kiểm tra</span>
               </div>
               <div class="kpi-visual" aria-hidden="true">
                 <svg viewBox="0 0 44 44" width="44" height="44" style="transform:rotate(-90deg)">
                   <circle cx="22" cy="22" r="17" fill="none" stroke="var(--well)" stroke-width="5"/>
-                  <circle id="ov-ring" cx="22" cy="22" r="17" fill="none" stroke="#1e7a5e" stroke-width="5" stroke-linecap="round" pathLength="100" stroke-dasharray="97 100"/>
+                  <circle id="ov-ring" cx="22" cy="22" r="17" fill="none" stroke="#1e7a5e" stroke-width="5" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100"/>
                 </svg>
               </div>
             </div>
@@ -1371,7 +1368,7 @@
           <article class="tile tile-coral">
             <div class="kpi-top">
               Tiết kiệm vs mặc định 0,5
-              <span class="info-dot" title="Chi phí 3 tầng giảm 42,1% so với ngưỡng 0,5 và giảm 8,34% so với 2 tầng tối ưu (Hold-out)."><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></span>
+              <span class="info-dot" title="Chi phí 3 tầng giảm 42,1% so với ngưỡng 0,5 và giảm 8,34% so với 2 tầng tối ưu trên tập kiểm tra gồm 61.503 hồ sơ."><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></span>
             </div>
             <div class="kpi-body">
               <div>
@@ -1393,16 +1390,15 @@
         <article class="peak-card col-4" id="peak-card">
           <canvas id="peak-canvas" class="peak-canvas" aria-hidden="true"></canvas>
           <div class="peak-head">
-            <span class="peak-updated" id="peak-updated">Hold-out · 3 tầng</span>
+            <span class="peak-updated" id="peak-updated">Tập kiểm tra · 61.503 hồ sơ</span>
             <div class="peak-pill-wrap">
               <button type="button" class="peak-pill" id="peak-pill" aria-haspopup="listbox" aria-expanded="false">
-                <span id="peak-period-text">Gom vỡ nợ</span>
+                <span id="peak-period-text">Recall</span>
                 <svg viewBox="0 0 12 7" fill="none" aria-hidden="true"><path d="M1 1l5 5 5-5" stroke="#c3d5f5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
               <div class="peak-menu" id="peak-menu" role="listbox" aria-label="Chọn chỉ số">
-                <button type="button" data-p="capture" class="active">Gom vỡ nợ</button>
+                <button type="button" data-p="capture" class="active">Recall</button>
                 <button type="button" data-p="saving">Tiết kiệm</button>
-                <button type="button" data-p="accuracy">Duyệt đúng</button>
               </div>
             </div>
           </div>
@@ -1410,14 +1406,14 @@
             <div class="peak-readout" id="peak-readout"><b id="peak-rv"></b><small id="peak-rl"></small></div>
           </div>
           <div class="peak-footer">
-            <p class="peak-label" id="peak-title">Tỷ lệ gom ca vỡ nợ</p>
+            <p class="peak-label" id="peak-title">Tỷ lệ phát hiện hồ sơ có nguy cơ vỡ nợ</p>
             <div class="peak-num-row">
-              <span class="peak-value" id="peak-num">77,1</span><span class="peak-suffix">%</span>
+              <span class="peak-value" id="peak-num">—</span><span class="peak-suffix"></span>
               <svg class="peak-trend" id="peak-trend" viewBox="0 0 8 8" fill="none" aria-hidden="true">
                 <path d="M0.8 7.2L7.2 0.8M2.2 0.8h5v5" stroke="#93cfa2" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
             </div>
-            <p class="peak-caption" id="peak-caption">+8,3 pt so với 2 tầng tối ưu</p>
+            <p class="peak-caption" id="peak-caption"></p>
           </div>
         </article>
 
@@ -1426,7 +1422,7 @@
           <div class="pane-head">
             <h2>
               So sánh mô hình
-              <span class="info-dot" title="5-Fold Stratified CV (246.008 hồ sơ) và Hold-out (61.503 hồ sơ). Cột Kaggle dùng ROC-AUC Public trên tập kiểm tra của cuộc thi."><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></span>
+              <span class="info-dot" title="5-Fold Stratified CV trên 246.008 hồ sơ. Tập kiểm tra · 61.503 hồ sơ. Cột Kaggle dùng ROC-AUC Public trên tập kiểm tra của cuộc thi."><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></span>
             </h2>
             <div class="seg" role="tablist">
               <button class="active" data-metric="roc_auc">ROC-AUC</button>
@@ -1444,7 +1440,7 @@
         <article class="pane col-7">
           <div class="pane-head">
             <h2>
-              So sánh chính sách (Hold-out)
+              So sánh chính sách trên tập kiểm tra
               <span class="info-dot" title="Đánh giá trên 61.503 hồ sơ với chi phí FN=10, FP=1, Thẩm định=0,7."><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></span>
             </h2>
             <button class="btn btn-sm" data-tab="tab-assess">Thử thẩm định →</button>
@@ -1468,7 +1464,7 @@
         <article class="pane col-5">
           <div class="pane-head">
             <h2>
-              Phân bổ 3 tầng (Hold-out)
+              Phân bổ 3 tầng trên tập kiểm tra
               <span class="info-dot" title="Tỷ trọng 61.503 hồ sơ được phân luồng theo cặp ngưỡng tối ưu T1=0,065 và T2=0,28."><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></span>
             </h2>
           </div>
@@ -1563,7 +1559,7 @@
             <span><i class="swatch" style="background:#1e7a5e"></i>Thấp: <strong id="dm-low-dr">2,97%</strong> vỡ nợ</span>
             <span><i class="swatch" style="background:#c28416"></i>Trung bình: <strong id="dm-med-dr">13,42%</strong> vỡ nợ</span>
             <span><i class="swatch" style="background:#b84232"></i>Cao: <strong id="dm-high-dr">38,30%</strong> vỡ nợ</span>
-            <span style="margin-left:auto">Gom ca vỡ nợ: <strong id="pkpi-capture">77,3%</strong> · Duyệt đúng: <strong id="pkpi-auto-acc">97,03%</strong></span>
+            <span style="margin-left:auto">Recall (OOF) <strong id="pkpi-capture">—</strong> · Bỏ sót <strong id="pkpi-missed">—</strong></span>
           </div>
         </article>
 
@@ -1582,8 +1578,7 @@
             </div>
             <div class="seg" role="tablist" aria-label="Chọn chuỗi độ nhạy">
               <button class="active lc9-mode" data-lc9="saving">Tiết kiệm</button>
-              <button class="lc9-mode" data-lc9="capture">Gom vỡ nợ</button>
-              <button class="lc9-mode" data-lc9="accuracy">Duyệt đúng</button>
+              <button class="lc9-mode" data-lc9="capture">Recall</button>
             </div>
           </div>
 
@@ -1925,8 +1920,8 @@ const peakState = {
   period: "capture",
   series: [],
   labels: [],
-  value: 77.1,
-  decimals: 1,
+  value: null,
+  decimals: 2,
   hoverX: null,
   hoverMix: 0,
   drawP: 0,
@@ -2089,35 +2084,24 @@ function getPeakConfig(period) {
       fmt: v => `${v >= 0 ? "+" : ""}${fmtNum(v, 2)}%`,
     };
   }
-  if (period === "accuracy") {
-    const acc = hold3 ? hold3.low_risk.auto_approve_accuracy * 100 : 97.0;
-    const lowDr = hold3 ? hold3.low_risk.default_rate * 100 : 2.99;
-    return {
-      text: "Duyệt đúng",
-      title: "Độ chính xác duyệt tự động",
-      updated: "Hold-out · 3 tầng",
-      caption: `Nhóm thấp chỉ vỡ nợ ${fmtNum(lowDr, 2)}%`,
-      value: acc,
-      decimals: 1,
-      filter: "hue-rotate(18deg) saturate(1.05)",
-      series: curve.map(p => p.auto_approve_accuracy * 100),
-      labels,
-      fmt: v => `${fmtNum(v, 2)}%`,
-    };
-  }
-  const cap3 = hold3 ? hold3.default_capture_med_high * 100 : 77.1;
-  const cap2 = hold2 ? hold2.default_capture_med_high * 100 : 68.8;
+  const hold05 = state.overview?.evaluation_metrics?.holdout_test?.default_2tier;
+  const policies = [hold05, hold2, hold3];
+  const recall = hold3?.default_capture_med_high;
+  const available = Number.isFinite(recall);
+  const complete = policies.every(p => Number.isFinite(p?.default_capture_med_high));
   return {
-    text: "Gom vỡ nợ",
-    title: "Tỷ lệ gom ca vỡ nợ",
-    updated: "Hold-out · 3 tầng",
-    caption: `+${fmtNum(cap3 - cap2, 1)} pt so với 2 tầng tối ưu`,
-    value: cap3,
-    decimals: 1,
+    text: "Recall",
+    title: "Tỷ lệ phát hiện hồ sơ có nguy cơ vỡ nợ",
+    updated: "Tập kiểm tra · 61.503 hồ sơ",
+    caption: available
+      ? `${fmtNum(hold3.medium_risk.defaults)} thẩm định · ${fmtNum(hold3.high_risk.defaults)} từ chối`
+      : "Chưa có kết quả trên tập kiểm tra",
+    value: available ? recall * 100 : null,
+    decimals: 2,
     filter: "none",
-    series: curve.map(p => p.default_capture_med_high * 100),
-    labels,
-    fmt: v => `${fmtNum(v, 1)}%`,
+    series: complete ? policies.map(p => p.default_capture_med_high * 100) : [],
+    labels: complete ? ["Ngưỡng 0,5", "2 tầng tối ưu", "3 tầng"] : [],
+    fmt: v => `${fmtNum(v, 2)}%`,
   };
 }
 
@@ -2138,8 +2122,21 @@ function updatePeakPeriod(period, morph = true) {
     peakState.fromYs = peakState.curYs;
     peakState.morph = 0;
   }
-  peakState.series = cfg.series.length ? cfg.series : [40, 52, 60, 68, 77];
-  peakState.labels = cfg.labels.length ? cfg.labels : peakState.series.map((_, i) => `#${i + 1}`);
+  card.querySelector(".peak-suffix").textContent = cfg.value == null ? "" : "%";
+  document.getElementById("peak-trend").style.display = cfg.series.length ? "" : "none";
+  document.getElementById("peak-plot-area").style.visibility = cfg.series.length ? "" : "hidden";
+  if (!cfg.series.length) {
+    peakState.series = [];
+    peakState.curYs = null;
+    peakState.value = cfg.value;
+    peakState.decimals = cfg.decimals;
+    document.getElementById("peak-num").textContent = fmtNum(cfg.value, cfg.decimals);
+    document.getElementById("peak-canvas").style.visibility = "hidden";
+    return;
+  }
+  document.getElementById("peak-canvas").style.visibility = "";
+  peakState.series = cfg.series;
+  peakState.labels = cfg.labels;
   peakState.value = cfg.value;
   peakState.decimals = cfg.decimals;
   peakState.fmt = cfg.fmt;
@@ -2182,7 +2179,7 @@ function drawPeakFrame(dt) {
 
   // Update count-up headline number
   const numEl = document.getElementById("peak-num");
-  if (numEl && counting) {
+  if (numEl && counting && peakState.value != null) {
     const shown = peakState.value * peakEaseOut(peakState.numP);
     const text = fmtNum(shown, peakState.decimals);
     if (numEl.textContent !== text) numEl.textContent = text;
@@ -2231,7 +2228,9 @@ function drawPeakFrame(dt) {
   const wantH = peakState.hoverX !== null ? 1 : 0;
   peakState.hoverMix += (wantH - peakState.hoverMix) * Math.min(1, dt * 12);
   if (reduce || Math.abs(wantH - peakState.hoverMix) < .01) peakState.hoverMix = wantH;
-  const targetX = peakState.hoverX !== null ? peakState.hoverX : peakX;
+  const step = (C.x1 - C.x0) / (C.n - 1);
+  const targetX = peakState.hoverX === null ? peakX
+    : C.x0 + Math.round((peakState.hoverX - C.x0) / step) * step;
   const baseX = Math.min(drawX, peakX);
   const dx = baseX + (targetX - baseX) * peakState.hoverMix;
   const dy = getY(dx);
@@ -2262,9 +2261,8 @@ function drawPeakFrame(dt) {
   if (rd) {
     rd.style.opacity = peakState.hoverMix.toFixed(2);
     if (hoverBounds && peakState.hoverMix > 0.05) {
-      const topY = Math.round(h * 0.24), botY = Math.round(h * 0.56);
-      const val = C.lo + ((botY - dy) / (botY - topY)) * (C.hi - C.lo);
       const idx = Math.max(0, Math.min(peakState.labels.length - 1, Math.round(((dx - C.x0) / (C.x1 - C.x0)) * (peakState.labels.length - 1))));
+      const val = peakState.series[idx];
       document.getElementById("peak-rv").textContent = peakState.fmt ? peakState.fmt(val) : fmtNum(val, 1) + "%";
       document.getElementById("peak-rl").textContent = peakState.labels[idx] || "";
       const rx = Math.min(hoverBounds.width - 54, Math.max(54, dx - hoverBounds.left));
@@ -2340,12 +2338,14 @@ function renderOverview() {
   if (ds.total_train) document.getElementById("ov-train").textContent = fmtNum(ds.total_train);
   document.getElementById("ov-dr-pill").textContent = `${fmtPct(ds.default_rate ?? 0.0807, 2)} vỡ nợ`;
 
-  if (hold3 && hold2 && hold05) {
-    const acc = hold3.low_risk.auto_approve_accuracy;
-    document.getElementById("ov-acc").textContent = fmtPct(acc, 1);
-    document.getElementById("ov-lowdr-pill").textContent = `Vỡ nợ ${fmtPct(hold3.low_risk.default_rate, 2)}`;
-    document.getElementById("ov-ring").setAttribute("stroke-dasharray", `${(acc * 100).toFixed(1)} 100`);
+  const recall = hold3?.default_capture_med_high;
+  document.getElementById("ov-recall").textContent = fmtPct(recall, 2);
+  document.getElementById("ov-recall-count").textContent = Number.isFinite(recall)
+    ? `${fmtNum(hold3.medium_risk.defaults + hold3.high_risk.defaults)} / ${fmtNum(hold3.n_positive)} ca`
+    : "Chưa có kết quả";
+  document.getElementById("ov-ring").setAttribute("stroke-dasharray", `${(recall ?? 0) * 100} 100`);
 
+  if (hold3 && hold2 && hold05) {
     const save05 = (1 - hold3.total_cost / hold05.total_cost) * 100;
     const save2 = hold.cost_saving_vs_opt_2tier_pct ?? ((1 - hold3.total_cost / hold2.total_cost) * 100);
     document.getElementById("ov-save-05").textContent = `-${fmtNum(save05, 1)}%`;
@@ -2372,9 +2372,9 @@ function renderBenchmarks() {
   const holdCls = ov.evaluation_metrics?.holdout_test?.classification;
   if (holdCls?.roc_auc != null) {
     rows.push({
-      label: "Hold-out",
-      fullName: "Ensemble (Hold-out Test)",
-      stage: "61.503 hồ sơ",
+      label: "Tập kiểm tra",
+      fullName: "Ensemble",
+      stage: "Tập kiểm tra · 61.503 hồ sơ",
       roc_auc: holdCls.roc_auc,
       pr_auc: holdCls.average_precision,
     });
@@ -2576,8 +2576,8 @@ function syncPolicyCapUI() {
   const save2El = document.getElementById("pkpi-save-2t");
   save2El.textContent = `${save2 >= 0 ? "+" : ""}${fmtNum(save2, 2)}%`;
   document.getElementById("pkpi-save-05").textContent = `+${fmtNum(point.cost_saving_vs_default_05_pct, 2)}%`;
-  document.getElementById("pkpi-capture").textContent = fmtPct(point.default_capture_med_high, 1);
-  document.getElementById("pkpi-auto-acc").textContent = fmtPct(point.auto_approve_accuracy, 2);
+  document.getElementById("pkpi-capture").textContent = fmtPct(point.default_capture_med_high, 2);
+  document.getElementById("pkpi-missed").textContent = fmtPct(1 - point.default_capture_med_high, 2);
 
   const lr = point.low_rate * 100, mr = point.medium_rate * 100, hr = point.high_rate * 100;
   const dL = document.getElementById("dist-low"), dM = document.getElementById("dist-med"), dH = document.getElementById("dist-high");
@@ -2679,22 +2679,13 @@ function buildPolicyCharts(curve, mode) {
       min: -12, max: 12, ticks: [-10, -5, 0, 5, 10],
     },
     capture: {
-      sub: "Tỷ lệ gom ca vỡ nợ (TB + Cao)",
+      sub: "Recall hồ sơ xấu · Thẩm định hoặc từ chối (OOF)",
       color: "#3b82f6",
       glow: "rgba(59, 130, 246, 0.55)",
       get: p => p.default_capture_med_high * 100,
-      fmt: v => `${fmtNum(v, 1)}%`,
+      fmt: v => `${fmtNum(v, 2)}%`,
       axisFmt: v => `${fmtNum(v, 0)}%`,
       min: 40, max: 82, ticks: [40, 50, 60, 70, 80],
-    },
-    accuracy: {
-      sub: "Độ chính xác duyệt tự động (nhóm Thấp)",
-      color: "#10b981",
-      glow: "rgba(16, 185, 129, 0.55)",
-      get: p => p.auto_approve_accuracy * 100,
-      fmt: v => `${fmtNum(v, 2)}%`,
-      axisFmt: v => `${fmtNum(v, 1)}%`,
-      min: 94.4, max: 97.4, ticks: [94.5, 95.5, 96.5, 97.2],
     },
   };
   const cfg = modes[mode];
@@ -2785,6 +2776,7 @@ function buildPolicyCharts(curve, mode) {
     document.getElementById("lc9-cur").textContent = `Trần ${activePt.cap_pct}%`;
     const trendEl = document.getElementById("lc9-trend");
     trendEl.classList.toggle("down", activeVal < 0);
+    trendEl.style.display = mode === "capture" ? "none" : "";
     document.getElementById("lc9-trend-text").textContent = `+${fmtNum(activePt.cost_saving_vs_default_05_pct, 2)}% vs mặc định 0,5`;
     const x = xPos(activePt.cap_pct).toFixed(1);
     for (const line of guides) {
