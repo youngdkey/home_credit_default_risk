@@ -1,5 +1,40 @@
 # Home Credit Default Risk
 
+## Mở nhanh Web Demo V2 trên Windows
+
+Mở PowerShell tại thư mục dự án chứa `requirements.txt`. Khi đã có mô hình và Gold Test, cô có thể **bỏ qua toàn bộ quy trình xử lý dữ liệu, huấn luyện và nạp PostgreSQL**.
+
+**1. Cài đặt một lần** với Python 3.12 hoặc 3.13 và Internet. Nếu đã cài thư viện vào `.venv`, chuyển thẳng đến bước 2.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+**2. Mỗi lần mở web**, chạy một lệnh sau.
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn api.main:app
+```
+
+**3. Khi thấy `Application startup complete`**, mở [Web Demo V2](http://127.0.0.1:8000/). Trong mục **Thẩm định**, tra cứu mã `100107` để kiểm tra điểm **29,94%**, xem SHAP hoặc thử What-if. Giữ PowerShell mở trong lúc dùng web và nhấn `Ctrl+C` để dừng.
+
+Nếu PowerShell báo thiếu `DATABASE_URL`, V2 vẫn tra cứu được từ Gold Test. Cô không cần tạo `.env` cho phần demo này.
+
+<details>
+<summary>Các tệp cần có để chạy nhanh và xem kết quả</summary>
+
+- `models/best_model.joblib` chứa mô hình đã huấn luyện.
+- `data/exports/gold/gold_test.parquet` chứa 48.744 hồ sơ để tra cứu.
+- `data/exports/evaluation/evaluation_metrics.json` cung cấp chỉ số trên trang Tổng quan, gồm Recall 77,06% trên tập kiểm tra độc lập 61.503 hồ sơ.
+- Giữ nguyên các tệp cấu hình trong `ml/configs/`. Demo không cần `gold_train.parquet` hoặc dữ liệu CSV gốc.
+
+Ứng dụng đọc các tệp đã có trên máy. Nếu thiếu mô hình và Gold Test, lệnh mở web không tự dựng dữ liệu hoặc huấn luyện lại.
+
+</details>
+
+---
+
 **Bài toán:** Dự đoán xác suất vỡ nợ tín dụng (`TARGET = 1`) cho hồ sơ vay cá nhân và phân tầng 3 mức quyết định (`LOW_RISK`, `MEDIUM_RISK`, `HIGH_RISK`), tích hợp giải thích SHAP cục bộ, mô phỏng What-if và dịch vụ FastAPI + PostgreSQL.
 
 ## 1. Dataset
@@ -14,13 +49,18 @@
 
 ```text
 home-credit-default-risk/
+├── models/best_model.joblib
 ├── api/
-│   ├── static/index.html
+│   ├── static/index_v2.html
 │   ├── database.py
 │   ├── demo.py
 │   ├── main.py
 │   └── schemas.py
 ├── data/
+│   ├── exports/
+│   │   ├── gold/{gold_train.parquet,gold_test.parquet}
+│   │   ├── evaluation/evaluation_metrics.json
+│   │   └── training/feature_names.json
 │   └── raw/README.md
 ├── dbt_home_credit/
 │   ├── macros/
@@ -76,7 +116,9 @@ home-credit-default-risk/
 | `api/` | Dịch vụ FastAPI (`/health`, `/predict`, `/predict/explain`, `/predict/what-if`, `/predict/manual`, `/policy/sensitivity`), PostgreSQL và Web Demo UI (`GET /`) |
 | `tests/` | Bộ kiểm thử tự động `pytest` cho Gold export, ML pipeline, API và ràng buộc nhập liệu |
 
-## 3. Cài đặt và chạy
+## 3. Quy trình đầy đủ cho nhóm phát triển
+
+Chỉ thực hiện các bước bên dưới khi muốn dựng lại dữ liệu, huấn luyện mô hình hoặc dùng PostgreSQL. Bước 2 cần `gold_train.parquet`. Nếu đã có mô hình và Gold Test, có thể chuyển thẳng đến bước 3 để nạp PostgreSQL.
 
 Yêu cầu Windows PowerShell, Python 3.12–3.13, PostgreSQL Server (cho chế độ tra cứu/log thật) và tùy chọn Docker Desktop.
 
@@ -84,7 +126,7 @@ Yêu cầu Windows PowerShell, Python 3.12–3.13, PostgreSQL Server (cho chế 
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
 Điền `DATABASE_URL` (PostgreSQL) và khóa R2 (nếu dùng Cloudflare R2) vào `.env`.
@@ -97,7 +139,7 @@ cd dbt_home_credit; dbt build --profiles-dir . --threads 1; cd ..
 python -m src.preprocessing.export_data
 ```
 
-*(Nếu đã có dữ liệu/mô hình trên R2, có thể kéo trực tiếp qua `python -m src.utils.storage download ...` mà không cần chạy lại dbt).*
+Lệnh xuất ghi lại hai tệp Parquet trong `data/exports/gold/`. Nếu dùng R2, giữ nguyên khóa `gold/` và `models/` trên dịch vụ.
 
 **2) Huấn luyện và đánh giá mô hình:**
 
@@ -105,6 +147,8 @@ python -m src.preprocessing.export_data
 python -m ml.src.train
 python -m ml.src.evaluate
 ```
+
+Huấn luyện lại sẽ cập nhật `models/best_model.joblib` và `data/exports/training/feature_names.json`. Bước đánh giá dùng dự đoán OOF từ bước huấn luyện và ghi kết quả vào `data/exports/evaluation/evaluation_metrics.json`.
 
 Có thể giới hạn công suất thẩm định thủ công khi tối ưu ngưỡng bằng `python -m ml.src.evaluate --max-manual-rate 0.25`.
 
@@ -125,10 +169,9 @@ python -m uvicorn api.main:app --reload
 
 Khi thấy `Application startup complete`, mở [Web Demo V2](http://127.0.0.1:8000/v2). Giữ cửa sổ PowerShell mở trong lúc sử dụng và nhấn `Ctrl+C` để dừng. Nếu máy chủ đã chạy, chỉ cần mở lại đường dẫn.
 
-- Web Demo V2 (thanh trượt công suất, tra cứu, What-if, tạo hồ sơ mới và SHAP): `http://127.0.0.1:8000/v2`
-- Web Demo phiên bản đầu: `http://127.0.0.1:8000/`
+- Cả `/` và `/v2` đều mở Web Demo V2.
 - Tài liệu API Swagger: `http://127.0.0.1:8000/docs`
-- Chạy chế độ Demo nhẹ không cần mô hình nặng/R2: đặt `$env:DEMO_MODE="1"` trước khi chạy `uvicorn` hoặc khởi chạy qua Docker:
+- Chế độ mô phỏng bằng dữ liệu giả dùng `$env:DEMO_MODE="1"`. Lệnh Docker bên dưới dùng mô hình thật và PostgreSQL.
 
 ```powershell
 $env:DEMO_MODE = "0"; $env:API_PORT = "8011"
@@ -140,8 +183,6 @@ docker compose up -d --build --wait api
 ```powershell
 python -m pytest -v
 ```
-
-Kết quả tham khảo tạo bằng Python 3.13.17, scikit-learn 1.9.1 (`151 passed`).
 
 ## 4. Thiết kế thực nghiệm
 

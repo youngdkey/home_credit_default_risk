@@ -12,11 +12,22 @@ venv/
 # Project Data & Local Artifacts
 data/raw/*
 !data/raw/README.md
-data/exports/*
+# Include only the saved inputs and reports used by the project.
+/data/exports/**
+!/data/exports/gold/
+!/data/exports/gold/gold_test.parquet
+!/data/exports/gold/gold_train.parquet
+!/data/exports/evaluation/
+!/data/exports/evaluation/evaluation_metrics.json
+!/data/exports/training/
+!/data/exports/training/feature_names.json
 database/*.duckdb
 database/*.duckdb.wal
-models/*.joblib
-models/*.pkl
+/models/*.joblib
+!/models/best_model.joblib
+/models/*.pkl
+/HomeCredit-V2*.zip
+/HomeCredit_Canva/
 .env
 .vscode
 
